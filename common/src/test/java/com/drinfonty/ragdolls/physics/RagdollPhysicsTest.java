@@ -178,15 +178,27 @@ class RagdollPhysicsTest {
 			double[] eX = {sx - dot * eY[0], sy - dot * eY[1], sz - dot * eY[2]};
 			RagdollTransform.normalize(eX);
 
-			// Verify Left Hand is strictly outside the torso lateral boundary (x_t >= 4.7u)
+			double[] eZ = new double[3];
+			RagdollTransform.cross(eX, eY, eZ);
+			RagdollTransform.normalize(eZ);
+
+			// Verify Left Hand is strictly outside the 3D torso box (either laterally lhx >= 5.2u or in front/back |lhz| >= 3.6u)
 			RagdollParticle lh = skeleton.getParticle(RagdollSkeleton.LEFT_HAND);
 			double lhx = (lh.x - neck.x) * eX[0] + (lh.y - neck.y) * eX[1] + (lh.z - neck.z) * eX[2];
-			assertTrue(lhx >= 4.7 * u, "Left hand clipped into torso at tick " + tick + ": lhx/u=" + (lhx / u));
+			double lhz = (lh.x - neck.x) * eZ[0] + (lh.y - neck.y) * eZ[1] + (lh.z - neck.z) * eZ[2];
+			assertTrue(
+				lhx >= 5.2 * u || Math.abs(lhz) >= 3.6 * u,
+				"Left hand clipped into 3D torso box at tick " + tick + ": lhx/u=" + (lhx / u) + ", lhz/u=" + (lhz / u)
+			);
 
-			// Verify Right Hand is strictly outside the torso lateral boundary (x_t <= -4.7u)
+			// Verify Right Hand is strictly outside the 3D torso box (either laterally rhx <= -5.2u or in front/back |rhz| >= 3.6u)
 			RagdollParticle rh = skeleton.getParticle(RagdollSkeleton.RIGHT_HAND);
 			double rhx = (rh.x - neck.x) * eX[0] + (rh.y - neck.y) * eX[1] + (rh.z - neck.z) * eX[2];
-			assertTrue(rhx <= -4.7 * u, "Right hand clipped into torso at tick " + tick + ": rhx/u=" + (rhx / u));
+			double rhz = (rh.x - neck.x) * eZ[0] + (rh.y - neck.y) * eZ[1] + (rh.z - neck.z) * eZ[2];
+			assertTrue(
+				rhx <= -5.2 * u || Math.abs(rhz) >= 3.6 * u,
+				"Right hand clipped into 3D torso box at tick " + tick + ": rhx/u=" + (rhx / u) + ", rhz/u=" + (rhz / u)
+			);
 
 			// Verify Left and Right Feet stay below the torso hip plane (y_t >= 15.0u)
 			RagdollParticle lf = skeleton.getParticle(RagdollSkeleton.LEFT_FOOT);
@@ -197,6 +209,89 @@ class RagdollPhysicsTest {
 			double rfy = (rf.x - neck.x) * eY[0] + (rf.y - neck.y) * eY[1] + (rf.z - neck.z) * eY[2];
 			assertTrue(rfy >= 15.0 * u, "Right foot folded into torso at tick " + tick + ": rfy/u=" + (rfy / u));
 		}
+	}
+
+	@Test
+	void testSelfCollisionDoesNotAmplifyMomentumOrLaunchBody() {
+		double scale = 0.9375;
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			scale,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0 // Zero death impulse
+		);
+
+		// Forcibly tangle arms and legs inside the torso & overlapping each other with zero initial velocity
+		RagdollParticle neck = skeleton.getParticle(RagdollSkeleton.NECK);
+		RagdollParticle pelvis = skeleton.getParticle(RagdollSkeleton.PELVIS);
+		double midX = 0.5 * (neck.x + pelvis.x);
+		double midY = 0.5 * (neck.y + pelvis.y);
+		double midZ = 0.5 * (neck.z + pelvis.z);
+
+		int[] limbs = {
+			RagdollSkeleton.LEFT_HAND,
+			RagdollSkeleton.RIGHT_HAND,
+			RagdollSkeleton.LEFT_FOOT,
+			RagdollSkeleton.RIGHT_FOOT
+		};
+		for (int idx : limbs) {
+			RagdollParticle p = skeleton.getParticle(idx);
+			p.x = midX;
+			p.y = midY;
+			p.z = midZ;
+			p.prevX = midX;
+			p.prevY = midY;
+			p.prevZ = midZ;
+		}
+
+		double initialPelvisY = pelvis.y;
+		for (int tick = 0; tick < 40; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+
+			// Untangling limbs must never launch the pelvis upward above its starting height
+			assertTrue(
+				skeleton.getRootY() <= initialPelvisY + 0.05,
+				"Self-collision untangling launched pelvis upward at tick " + tick + ": " + skeleton.getRootY()
+			);
+
+			// Horizontal drift from untangling with zero external impulse must stay minimal (< 0.45 blocks)
+			double horizDist = Math.hypot(skeleton.getRootX(), skeleton.getRootZ());
+			assertTrue(
+				horizDist < 0.45,
+				"Self-collision untangling flung ragdoll horizontally by " + horizDist + " blocks at tick " + tick
+			);
+		}
+	}
+
+	@Test
+	void testGroundedRagdollDoesNotCreepOrSlideForever() {
+		// Drop a ragdoll that slides horizontally onto flat ground
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.8, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.15, -0.05, 0.05
+		);
+
+		// Step until settled (should take well under 60 ticks with proper friction & stiction)
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to come to a complete stop and settle within 60 ticks");
+
+		double settledX = skeleton.getRootX();
+		double settledZ = skeleton.getRootZ();
+
+		// Step for 20 more ticks and confirm zero creeping/sliding occurs once settled
+		for (int tick = 0; tick < 20; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+
+		assertEquals(settledX, skeleton.getRootX(), 1e-6, "Ragdoll crept along X after settling");
+		assertEquals(settledZ, skeleton.getRootZ(), 1e-6, "Ragdoll crept along Z after settling");
 	}
 
 	@Test
@@ -321,4 +416,73 @@ class RagdollPhysicsTest {
 		assertTrue(soundCount[0] > 0, "Expected at least one impact sound on landing");
 		assertTrue(maxSpeed[0] >= 0.055, "Expected impact speed >= 0.055, got " + maxSpeed[0]);
 	}
+
+	@Test
+	void testBreakingBlockUnderSettledLegWakesRagdollAndDropsLeg() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.25, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.12, 0.05, 0.08
+		);
+
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to settle on the flat floor before breaking block");
+
+		RagdollParticle leftFoot = skeleton.getParticle(RagdollSkeleton.LEFT_FOOT);
+		RagdollParticle rightFoot = skeleton.getParticle(RagdollSkeleton.RIGHT_FOOT);
+		RagdollParticle targetFoot = leftFoot.onGround ? leftFoot : rightFoot;
+		assertTrue(targetFoot.onGround, "Expected at least one foot to be resting on the ground");
+
+		double footX = targetFoot.x;
+		double footZ = targetFoot.z;
+		double settledFootY = targetFoot.y;
+
+		// Create a world where a 0.6 x 0.6 hole has been dug specifically underneath targetFoot,
+		// while the rest of the floor supporting the pelvis and upper body remains intact.
+		RagdollWorld floorWithHoleUnderFoot = new RagdollWorld() {
+			@Override
+			public List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				if (minY > 0.0 || maxY < -1.0) {
+					return List.of();
+				}
+				// Hole spans [footX - 0.35, footX + 0.35] x [footZ - 0.35, footZ + 0.35]
+				double holeMinX = footX - 0.35;
+				double holeMaxX = footX + 0.35;
+				double holeMinZ = footZ - 0.35;
+				double holeMaxZ = footZ + 0.35;
+				if (minX >= holeMinX && maxX <= holeMaxX && minZ >= holeMinZ && maxZ <= holeMaxZ) {
+					return List.of();
+				}
+				return List.of(
+					new Box(-100.0, -1.0, -100.0, holeMinX, 0.0, 100.0),
+					new Box(holeMaxX, -1.0, -100.0, 100.0, 0.0, 100.0),
+					new Box(holeMinX, -1.0, -100.0, holeMaxX, 0.0, holeMinZ),
+					new Box(holeMinX, -1.0, holeMaxZ, holeMaxX, 0.0, 100.0)
+				);
+			}
+
+			@Override
+			public boolean isWater(double x, double y, double z) {
+				return false;
+			}
+		};
+
+		// First step after breaking the block under the foot must wake the ragdoll up
+		skeleton.step(floorWithHoleUnderFoot, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		assertFalse(skeleton.isSettled(), "Expected ragdoll to wake up when block beneath its grounded foot is removed");
+
+		// Step for 20 ticks and verify the unsupported foot drops down into the hole
+		for (int tick = 0; tick < 20; tick++) {
+			skeleton.step(floorWithHoleUnderFoot, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(
+			targetFoot.y < settledFootY - 0.10,
+			"Expected unsupported foot to drop downward into the hole, settledY=" + settledFootY + ", currentY=" + targetFoot.y
+		);
+	}
 }
+

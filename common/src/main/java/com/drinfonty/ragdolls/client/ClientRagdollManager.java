@@ -6,6 +6,7 @@ import com.drinfonty.ragdolls.physics.RagdollSkeleton;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -45,7 +46,7 @@ public final class ClientRagdollManager {
 	}
 
 	public synchronized Collection<RagdollInstance> getActiveRagdolls() {
-		return java.util.List.copyOf(this.ragdollsByEntityId.values());
+		return List.copyOf(this.ragdollsByEntityId.values());
 	}
 
 	public synchronized int getActiveCount() {
@@ -196,12 +197,11 @@ public final class ClientRagdollManager {
 	}
 
 	private static double[] computeDeathImpulse(LivingEntity entity, DamageSource damageSource, float configMultiplier) {
+		boolean isExplosion = damageSource != null && damageSource.is(DamageTypeTags.IS_EXPLOSION);
+		LivingEntity attacker = resolveAttacker(entity, damageSource);
+
 		Vec3 attackerPos = null;
-		boolean isExplosion = false;
 		if (damageSource != null) {
-			if (damageSource.is(DamageTypeTags.IS_EXPLOSION)) {
-				isExplosion = true;
-			}
 			if (damageSource.getDirectEntity() != null) {
 				attackerPos = damageSource.getDirectEntity().position();
 			} else if (damageSource.getEntity() != null) {
@@ -210,15 +210,11 @@ public final class ClientRagdollManager {
 				attackerPos = damageSource.getSourcePosition();
 			}
 		}
-
-		Minecraft mc = Minecraft.getInstance();
-		if (attackerPos == null && mc != null && mc.player != null && mc.player != entity) {
-			if (mc.player.distanceToSqr(entity) <= 36.0) {
-				attackerPos = mc.player.position();
-			}
+		if (attackerPos == null && attacker != null) {
+			attackerPos = attacker.position();
 		}
 
-		float weaponScale = getWeaponScale(entity, damageSource, isExplosion);
+		float weaponScale = getWeaponScale(attacker, isExplosion);
 		double totalScale = configMultiplier * weaponScale;
 
 		double dirX = 0.0;
@@ -250,18 +246,20 @@ public final class ClientRagdollManager {
 		};
 	}
 
-	private static float getWeaponScale(LivingEntity entity, DamageSource damageSource, boolean isExplosion) {
+	private static LivingEntity resolveAttacker(LivingEntity entity, DamageSource damageSource) {
+		if (damageSource != null && damageSource.getEntity() instanceof LivingEntity livingAttacker) {
+			return livingAttacker;
+		}
+		Minecraft mc = Minecraft.getInstance();
+		if (mc != null && mc.player != null && mc.player != entity && mc.player.distanceToSqr(entity) <= 36.0) {
+			return mc.player;
+		}
+		return null;
+	}
+
+	private static float getWeaponScale(LivingEntity attacker, boolean isExplosion) {
 		if (isExplosion) {
 			return 2.2f;
-		}
-		LivingEntity attacker = null;
-		if (damageSource != null && damageSource.getEntity() instanceof LivingEntity livingAttacker) {
-			attacker = livingAttacker;
-		} else {
-			Minecraft mc = Minecraft.getInstance();
-			if (mc != null && mc.player != null && mc.player != entity && mc.player.distanceToSqr(entity) <= 36.0) {
-				attacker = mc.player;
-			}
 		}
 		if (attacker == null) {
 			return 1.0f;

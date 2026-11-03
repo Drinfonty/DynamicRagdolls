@@ -33,7 +33,8 @@ public final class JointAngleConstraint {
 	}
 
 	/**
-	 * Projects the tip particle back inside the allowed cone around the torso-relative axis.
+	 * Projects the tip particle back inside the allowed cone around the torso-relative axis
+	 * without injecting outward velocity or pulling the torso center of mass.
 	 */
 	public void solve(
 		RagdollParticle[] particles,
@@ -55,9 +56,15 @@ public final class JointAngleConstraint {
 		double dz = tip.z - pivot.z;
 		double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 		if (dist < 1.0e-7) {
-			tip.x = pivot.x + refX * this.limbLength;
-			tip.y = pivot.y + refY * this.limbLength;
-			tip.z = pivot.z + refZ * this.limbLength;
+			double corrX = (pivot.x + refX * this.limbLength) - tip.x;
+			double corrY = (pivot.y + refY * this.limbLength) - tip.y;
+			double corrZ = (pivot.z + refZ * this.limbLength) - tip.z;
+			tip.x += corrX;
+			tip.y += corrY;
+			tip.z += corrZ;
+			tip.prevX += corrX;
+			tip.prevY += corrY;
+			tip.prevZ += corrZ;
 			return;
 		}
 
@@ -94,21 +101,34 @@ public final class JointAngleConstraint {
 			double targetY = pivot.y + clampedY * this.limbLength;
 			double targetZ = pivot.z + clampedZ * this.limbLength;
 
-			// Apply soft projection (80% toward tip, 20% reaction on pivot)
-			double corrX = targetX - tip.x;
-			double corrY = targetY - tip.y;
-			double corrZ = targetZ - tip.z;
-			double totalInvMass = pivot.invMass + tip.invMass;
-			if (totalInvMass > 0.0) {
-				double tipShare = (tip.invMass / totalInvMass) * 0.65;
-				double pivotShare = (pivot.invMass / totalInvMass) * 0.65;
-				tip.x += corrX * tipShare;
-				tip.y += corrY * tipShare;
-				tip.z += corrZ * tipShare;
-				pivot.x -= corrX * pivotShare;
-				pivot.y -= corrY * pivotShare;
-				pivot.z -= corrZ * pivotShare;
+			// Apply soft inelastic projection to the limb tip without kicking the torso socket
+			double corrX = (targetX - tip.x) * 0.55;
+			double corrY = (targetY - tip.y) * 0.55;
+			double corrZ = (targetZ - tip.z) * 0.55;
+			double corrLenSq = corrX * corrX + corrY * corrY + corrZ * corrZ;
+
+			double vx = tip.x - tip.prevX;
+			double vy = tip.y - tip.prevY;
+			double vz = tip.z - tip.prevZ;
+
+			tip.x += corrX;
+			tip.y += corrY;
+			tip.z += corrZ;
+
+			// Carry prevX along with the position projection so clamping does not create phantom velocity,
+			// and damp any velocity component that was pushing out of the cone.
+			if (corrLenSq > 1.0e-12) {
+				double vDotCorr = vx * corrX + vy * corrY + vz * corrZ;
+				if (vDotCorr < 0.0) {
+					double proj = vDotCorr / corrLenSq;
+					vx -= corrX * proj;
+					vy -= corrY * proj;
+					vz -= corrZ * proj;
+				}
 			}
+			tip.prevX = tip.x - vx;
+			tip.prevY = tip.y - vy;
+			tip.prevZ = tip.z - vz;
 		}
 	}
 }

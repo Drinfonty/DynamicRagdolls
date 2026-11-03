@@ -5,16 +5,21 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * ClientLevel-backed implementation of {@link RagdollWorld} for block VoxelShape collision
- * and water buoyancy queries.
+ * ClientLevel-backed implementation of {@link RagdollWorld} for block VoxelShape collision,
+ * water buoyancy queries, ground dust particles, and impact sounds.
  */
 public final class ClientRagdollWorld implements RagdollWorld {
 	private final ClientLevel level;
@@ -84,27 +89,13 @@ public final class ClientRagdollWorld implements RagdollWorld {
 
 	@Override
 	public void spawnGroundDust(double x, double y, double z, double vx, double vy, double vz, float intensity) {
-		BlockPos groundPos = BlockPos.containing(x, y - 0.2, z);
-		if (!this.level.hasChunkAt(groundPos)) {
+		BlockState state = findSupportingBlock(x, y, z);
+		if (state == null) {
 			return;
 		}
-		BlockState state = this.level.getBlockState(groundPos);
-		if (state.isAir()) {
-			groundPos = groundPos.below();
-			if (!this.level.hasChunkAt(groundPos)) {
-				return;
-			}
-			state = this.level.getBlockState(groundPos);
-			if (state.isAir()) {
-				return;
-			}
-		}
 
-		net.minecraft.core.particles.BlockParticleOption blockParticle =
-			new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK, state);
-
+		BlockParticleOption blockParticle = new BlockParticleOption(ParticleTypes.BLOCK, state);
 		if (intensity >= 1.0f) {
-			// Ground impact/bounce: burst of debris
 			int count = Math.min(5, Math.max(2, (int) intensity));
 			for (int i = 0; i < count; i++) {
 				double spreadAngle = (Math.PI * 2.0 * i) / count + (Math.random() - 0.5) * 0.4;
@@ -118,16 +109,14 @@ public final class ClientRagdollWorld implements RagdollWorld {
 				this.level.addParticle(blockParticle, px, py, pz, pvx, pvy, pvz);
 			}
 
-			// Hard landing: add subtle dust plume puff
 			if (intensity >= 2.0f) {
 				this.level.addParticle(
-					net.minecraft.core.particles.ParticleTypes.DUST_PLUME,
+					ParticleTypes.DUST_PLUME,
 					x, y + 0.05, z,
 					0.0, 0.03, 0.0
 				);
 			}
 		} else {
-			// Sliding/skidding across the block
 			double px = x + (Math.random() - 0.5) * 0.2;
 			double py = y + 0.02;
 			double pz = z + (Math.random() - 0.5) * 0.2;
@@ -140,34 +129,21 @@ public final class ClientRagdollWorld implements RagdollWorld {
 
 	@Override
 	public void playGroundImpactSound(double x, double y, double z, double impactSpeed) {
-		BlockPos groundPos = BlockPos.containing(x, y - 0.2, z);
-		if (!this.level.hasChunkAt(groundPos)) {
+		BlockState state = findSupportingBlock(x, y, z);
+		if (state == null) {
 			return;
 		}
-		BlockState state = this.level.getBlockState(groundPos);
-		if (state.isAir()) {
-			groundPos = groundPos.below();
-			if (!this.level.hasChunkAt(groundPos)) {
-				return;
-			}
-			state = this.level.getBlockState(groundPos);
-			if (state.isAir()) {
-				return;
-			}
-		}
 
-		net.minecraft.world.level.block.SoundType soundType = state.getSoundType();
-		net.minecraft.sounds.SoundEvent soundEvent;
+		SoundType soundType = state.getSoundType();
+		SoundEvent soundEvent;
 		float volume;
 		float pitch;
 
 		if (impactSpeed >= 0.12) {
-			// Hard landing thud
 			soundEvent = soundType.getFallSound();
 			volume = Math.min(1.0f, (float) (impactSpeed * 3.5f)) * soundType.getVolume() * 0.65f;
 			pitch = soundType.getPitch() * (0.85f + (float) Math.random() * 0.2f);
 		} else {
-			// Softer contact / footstep thump
 			soundEvent = soundType.getStepSound();
 			volume = Math.min(0.7f, (float) (impactSpeed * 4.0f)) * soundType.getVolume() * 0.5f;
 			pitch = soundType.getPitch() * (0.95f + (float) Math.random() * 0.15f);
@@ -176,10 +152,27 @@ public final class ClientRagdollWorld implements RagdollWorld {
 		this.level.playLocalSound(
 			x, y, z,
 			soundEvent,
-			net.minecraft.sounds.SoundSource.BLOCKS,
+			SoundSource.BLOCKS,
 			Math.max(0.1f, volume),
 			pitch,
 			false
 		);
+	}
+
+	private BlockState findSupportingBlock(double x, double y, double z) {
+		BlockPos groundPos = BlockPos.containing(x, y - 0.2, z);
+		if (!this.level.hasChunkAt(groundPos)) {
+			return null;
+		}
+		BlockState state = this.level.getBlockState(groundPos);
+		if (!state.isAir()) {
+			return state;
+		}
+		groundPos = groundPos.below();
+		if (!this.level.hasChunkAt(groundPos)) {
+			return null;
+		}
+		state = this.level.getBlockState(groundPos);
+		return state.isAir() ? null : state;
 	}
 }

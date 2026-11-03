@@ -1,6 +1,8 @@
 package com.drinfonty.ragdolls.client.gui;
 
 import com.drinfonty.ragdolls.config.RagdollsConfig;
+import java.util.function.DoubleConsumer;
+import java.util.function.Supplier;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -22,7 +24,7 @@ public class RagdollsConfigScreen extends Screen {
 		int buttonWidth = 230;
 		int buttonHeight = 20;
 		int x = (this.width - buttonWidth) / 2;
-		int startY = this.height / 2 - 90;
+		int startY = this.height / 2 - 102;
 		int colWidth = 112;
 		int leftX = x;
 		int rightX = x + 118;
@@ -56,7 +58,7 @@ public class RagdollsConfigScreen extends Screen {
 				};
 				btn.setMessage(getStiffnessMessage(config));
 			}
-		).bounds(leftX, startY + 25, colWidth, buttonHeight).build());
+		).bounds(leftX, startY + 24, colWidth, buttonHeight).build());
 
 		// Row 1 Right: Toggle Water Buoyancy
 		this.addRenderableWidget(Button.builder(
@@ -65,7 +67,7 @@ public class RagdollsConfigScreen extends Screen {
 				config.waterBuoyancy = !config.waterBuoyancy;
 				btn.setMessage(getBuoyancyMessage(config));
 			}
-		).bounds(rightX, startY + 25, colWidth, buttonHeight).build());
+		).bounds(rightX, startY + 24, colWidth, buttonHeight).build());
 
 		// Row 2 Left: Toggle Armor & Items
 		this.addRenderableWidget(Button.builder(
@@ -74,7 +76,7 @@ public class RagdollsConfigScreen extends Screen {
 				config.renderArmorAndItems = !config.renderArmorAndItems;
 				btn.setMessage(getArmorMessage(config));
 			}
-		).bounds(leftX, startY + 50, colWidth, buttonHeight).build());
+		).bounds(leftX, startY + 48, colWidth, buttonHeight).build());
 
 		// Row 2 Right: Toggle Death Smoke
 		this.addRenderableWidget(Button.builder(
@@ -83,7 +85,7 @@ public class RagdollsConfigScreen extends Screen {
 				config.deathSmokeParticles = !config.deathSmokeParticles;
 				btn.setMessage(getSmokeMessage(config));
 			}
-		).bounds(rightX, startY + 50, colWidth, buttonHeight).build());
+		).bounds(rightX, startY + 48, colWidth, buttonHeight).build());
 
 		// Row 3 Left: Toggle Ground Dust Particles
 		this.addRenderableWidget(Button.builder(
@@ -92,7 +94,7 @@ public class RagdollsConfigScreen extends Screen {
 				config.groundDustParticles = !config.groundDustParticles;
 				btn.setMessage(getDustMessage(config));
 			}
-		).bounds(leftX, startY + 75, colWidth, buttonHeight).build());
+		).bounds(leftX, startY + 72, colWidth, buttonHeight).build());
 
 		// Row 3 Right: Toggle Collision Sounds
 		this.addRenderableWidget(Button.builder(
@@ -101,151 +103,103 @@ public class RagdollsConfigScreen extends Screen {
 				config.collisionSounds = !config.collisionSounds;
 				btn.setMessage(getSoundsMessage(config));
 			}
-		).bounds(rightX, startY + 75, colWidth, buttonHeight).build());
+		).bounds(rightX, startY + 72, colWidth, buttonHeight).build());
 
 		// Row 4 Left: Slider for Ragdoll Lifetime (1s - 60s)
-		this.addRenderableWidget(new AbstractSliderButton(
-			leftX, startY + 100, colWidth, buttonHeight,
-			Component.empty(),
-			(double) (config.ragdollLifetimeSeconds - 1) / 59.0
-		) {
-			{
-				this.updateMessage();
-			}
-
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Lifetime: " + config.ragdollLifetimeSeconds + "s"));
-			}
-
-			@Override
-			protected void applyValue() {
-				config.ragdollLifetimeSeconds = 1 + (int) Math.round(this.value * 59.0);
-			}
-		});
+		this.addRenderableWidget(new ConfigSlider(
+			leftX, startY + 96, colWidth, buttonHeight,
+			(config.ragdollLifetimeSeconds - 1) / 59.0,
+			val -> config.ragdollLifetimeSeconds = 1 + (int) Math.round(val * 59.0),
+			() -> Component.literal("Lifetime: " + config.ragdollLifetimeSeconds + "s")
+		));
 
 		// Row 4 Right: Slider for Knockback Force (0.2x - 3.0x)
-		this.addRenderableWidget(new AbstractSliderButton(
-			rightX, startY + 100, colWidth, buttonHeight,
-			Component.empty(),
-			(double) (config.knockbackMultiplier - 0.2f) / 2.8f
-		) {
-			{
-				this.updateMessage();
-			}
+		this.addRenderableWidget(new ConfigSlider(
+			rightX, startY + 96, colWidth, buttonHeight,
+			(config.knockbackMultiplier - 0.2f) / 2.8f,
+			val -> config.knockbackMultiplier = 0.2f + (float) (val * 2.8f),
+			() -> Component.literal("Knockback: " + (Math.round(config.knockbackMultiplier * 10.0f) / 10.0f) + "x")
+		));
 
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Knockback: " + (Math.round(config.knockbackMultiplier * 10.0f) / 10.0f) + "x"));
-			}
+		// Row 5 Left: Slider for Gravity Scale (0.2x - 2.0x)
+		this.addRenderableWidget(new ConfigSlider(
+			leftX, startY + 120, colWidth, buttonHeight,
+			(config.gravityScale - 0.2f) / 1.8f,
+			val -> config.gravityScale = 0.2f + (float) (val * 1.8f),
+			() -> Component.literal("Gravity: " + (Math.round(config.gravityScale * 10.0f) / 10.0f) + "x")
+		));
 
-			@Override
-			protected void applyValue() {
-				config.knockbackMultiplier = 0.2f + (float) (this.value * 2.8f);
-			}
-		});
+		// Row 5 Right: Slider for Bounciness (0.0 - 0.8)
+		this.addRenderableWidget(new ConfigSlider(
+			rightX, startY + 120, colWidth, buttonHeight,
+			config.bounciness / 0.8f,
+			val -> config.bounciness = (float) (val * 0.8f),
+			() -> Component.literal("Bounce: " + Math.round(config.bounciness * 100.0f) + "%")
+		));
 
-		// Row 4 Right: Slider for Gravity Scale (0.2x - 2.0x)
-		this.addRenderableWidget(new AbstractSliderButton(
-			rightX, startY + 100, colWidth, buttonHeight,
-			Component.empty(),
-			(double) (config.gravityScale - 0.2f) / 1.8f
-		) {
-			{
-				this.updateMessage();
-			}
+		// Row 6 Left: Slider for Ground Friction (0.1 - 1.0)
+		this.addRenderableWidget(new ConfigSlider(
+			leftX, startY + 144, colWidth, buttonHeight,
+			(config.groundFriction - 0.1f) / 0.9f,
+			val -> config.groundFriction = 0.1f + (float) (val * 0.9f),
+			() -> Component.literal("Friction: " + Math.round(config.groundFriction * 100.0f) + "%")
+		));
 
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Gravity: " + (Math.round(config.gravityScale * 10.0f) / 10.0f) + "x"));
-			}
+		// Row 6 Right: Slider for Max Active Ragdolls (4 - 100)
+		this.addRenderableWidget(new ConfigSlider(
+			rightX, startY + 144, colWidth, buttonHeight,
+			(config.maxActiveRagdolls - 4) / 96.0,
+			val -> config.maxActiveRagdolls = 4 + (int) Math.round(val * 96.0),
+			() -> Component.literal("Max: " + config.maxActiveRagdolls)
+		));
 
-			@Override
-			protected void applyValue() {
-				config.gravityScale = 0.2f + (float) (this.value * 1.8f);
-			}
-		});
-
-		// Row 5 Left: Slider for Bounciness (0.0 - 0.8)
-		this.addRenderableWidget(new AbstractSliderButton(
-			leftX, startY + 125, colWidth, buttonHeight,
-			Component.empty(),
-			(double) config.bounciness / 0.8f
-		) {
-			{
-				this.updateMessage();
-			}
-
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Bounce: " + Math.round(config.bounciness * 100.0f) + "%"));
-			}
-
-			@Override
-			protected void applyValue() {
-				config.bounciness = (float) (this.value * 0.8f);
-			}
-		});
-
-		// Row 5 Right: Slider for Ground Friction (0.1 - 1.0)
-		this.addRenderableWidget(new AbstractSliderButton(
-			rightX, startY + 125, colWidth, buttonHeight,
-			Component.empty(),
-			(double) (config.groundFriction - 0.1f) / 0.9f
-		) {
-			{
-				this.updateMessage();
-			}
-
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Friction: " + Math.round(config.groundFriction * 100.0f) + "%"));
-			}
-
-			@Override
-			protected void applyValue() {
-				config.groundFriction = 0.1f + (float) (this.value * 0.9f);
-			}
-		});
-
-		// Row 6 Left: Slider for Max Active Ragdolls (4 - 100)
-		this.addRenderableWidget(new AbstractSliderButton(
-			leftX, startY + 150, colWidth, buttonHeight,
-			Component.empty(),
-			(double) (config.maxActiveRagdolls - 4) / 96.0
-		) {
-			{
-				this.updateMessage();
-			}
-
-			@Override
-			protected void updateMessage() {
-				this.setMessage(Component.literal("Max: " + config.maxActiveRagdolls));
-			}
-
-			@Override
-			protected void applyValue() {
-				config.maxActiveRagdolls = 4 + (int) Math.round(this.value * 96.0);
-			}
-		});
-
-		// Row 6 Right: Reset
+		// Row 7 Left: Reset
 		this.addRenderableWidget(Button.builder(
 			Component.literal("Reset"),
 			btn -> {
 				config.resetToDefaults();
 				this.rebuildWidgets();
 			}
-		).bounds(rightX, startY + 150, colWidth, buttonHeight).build());
+		).bounds(leftX, startY + 170, colWidth, buttonHeight).build());
 
-		// Row 7 Center: Done
+		// Row 7 Right: Done
 		this.addRenderableWidget(Button.builder(
 			Component.literal("Done"),
 			btn -> {
 				config.save();
 				this.onClose();
 			}
-		).bounds(x, startY + 176, buttonWidth, buttonHeight).build());
+		).bounds(rightX, startY + 170, colWidth, buttonHeight).build());
+	}
+
+	private static final class ConfigSlider extends AbstractSliderButton {
+		private final DoubleConsumer onApply;
+		private final Supplier<Component> labelSupplier;
+
+		ConfigSlider(
+			int x,
+			int y,
+			int width,
+			int height,
+			double initialValue,
+			DoubleConsumer onApply,
+			Supplier<Component> labelSupplier
+		) {
+			super(x, y, width, height, Component.empty(), Math.max(0.0, Math.min(1.0, initialValue)));
+			this.onApply = onApply;
+			this.labelSupplier = labelSupplier;
+			this.updateMessage();
+		}
+
+		@Override
+		protected void updateMessage() {
+			this.setMessage(this.labelSupplier.get());
+		}
+
+		@Override
+		protected void applyValue() {
+			this.onApply.accept(this.value);
+		}
 	}
 
 	private static Component getEnabledMessage(RagdollsConfig config) {
@@ -283,7 +237,7 @@ public class RagdollsConfigScreen extends Screen {
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor extractor, int mouseX, int mouseY, float partialTick) {
 		this.extractTransparentBackground(extractor);
-		extractor.centeredText(this.font, this.title, this.width / 2, 20, 0xFFFFFF);
+		extractor.centeredText(this.font, this.title, this.width / 2, 16, 0xFFFFFF);
 		super.extractRenderState(extractor, mouseX, mouseY, partialTick);
 	}
 

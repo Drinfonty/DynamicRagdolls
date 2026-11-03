@@ -27,8 +27,8 @@ public final class RagdollSkeleton {
 	private static final double AIR_DAMPING = 0.985;
 	private static final double WATER_DAMPING = 0.84;
 	private static final double WATER_BUOYANCY_PER_TICK = 0.042;
-	private static final double SETTLE_SPEED_SQ_THRESHOLD = 1.2e-5;
-	private static final int SETTLE_TICKS_REQUIRED = 18;
+	private static final double SETTLE_SPEED_SQ_THRESHOLD = 4.0e-5;
+	private static final int SETTLE_TICKS_REQUIRED = 10;
 
 	private final RagdollParticle[] particles = new RagdollParticle[PARTICLE_COUNT];
 	private final List<DistanceConstraint> distanceConstraints = new ArrayList<>();
@@ -207,12 +207,7 @@ public final class RagdollSkeleton {
 		}
 
 		if (this.settled) {
-			RagdollParticle pelvis = this.particles[PELVIS];
-			List<RagdollWorld.Box> support = world.getCollisionBoxes(
-				pelvis.x - 0.5, pelvis.y - 0.6, pelvis.z - 0.5,
-				pelvis.x + 0.5, pelvis.y + 0.2, pelvis.z + 0.5
-			);
-			if (support.isEmpty()) {
+			if (!isStillSupported(world)) {
 				this.settled = false;
 				this.settledTicks = 0;
 			} else {
@@ -250,6 +245,9 @@ public final class RagdollSkeleton {
 			for (RagdollParticle p : this.particles) {
 				boolean inWater = waterBuoyancy && world.isWater(p.x, p.y, p.z);
 				double damping = inWater ? subWaterDamping : subAirDamping;
+				if (p.onGround && !inWater) {
+					damping *= Math.max(0.65, 1.0 - groundFriction * 0.35);
+				}
 				double vx = (p.x - p.prevX) * damping;
 				double vy = (p.y - p.prevY) * damping;
 				double vz = (p.z - p.prevZ) * damping;
@@ -300,15 +298,16 @@ public final class RagdollSkeleton {
 					}
 				}
 			}
+
+			// Anatomical joint internal friction: damp excess relative whipping velocity of limb tips
+			dampRelativeLimbVelocity(NECK, HEAD_TOP, 0.96);
+			dampRelativeLimbVelocity(LEFT_SHOULDER, LEFT_HAND, 0.96);
+			dampRelativeLimbVelocity(RIGHT_SHOULDER, RIGHT_HAND, 0.96);
+			dampRelativeLimbVelocity(LEFT_HIP, LEFT_FOOT, 0.96);
+			dampRelativeLimbVelocity(RIGHT_HIP, RIGHT_FOOT, 0.96);
 		}
 
 		// Final polish pass to guarantee exact bone lengths and zero self-penetration after world collision
-		for (DistanceConstraint dc : this.distanceConstraints) {
-			dc.solve(this.particles);
-		}
-		enforceTorsoRigidity(torsoEx, torsoEy, torsoEz);
-		solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz);
-		solveLimbCapsuleCollisions();
 		for (DistanceConstraint dc : this.distanceConstraints) {
 			dc.solve(this.particles);
 		}
@@ -358,6 +357,53 @@ public final class RagdollSkeleton {
 	}
 
 	/**
+	 * Checks whether all particles that were resting on the ground (`p.onGround == true`) when the
+	 * skeleton settled still have supporting world collision geometry directly underneath them.
+	 * If a block beneath a foot, hand, head, or torso is broken, this returns {@code false} and wakes the ragdoll.
+	 */
+	private boolean isStillSupported(RagdollWorld world) {
+		int checkedCount = 0;
+		for (int i = 0; i < PARTICLE_COUNT; i++) {
+			if (i == CHEST_FRONT) {
+				continue;
+			}
+			RagdollParticle p = this.particles[i];
+			if (!p.onGround) {
+				continue;
+			}
+			checkedCount++;
+			double r = p.radius * 0.65;
+			List<RagdollWorld.Box> support = world.getCollisionBoxes(
+				p.x - r, p.y - p.radius - 0.08, p.z - r,
+				p.x + r, p.y - p.radius + 0.05, p.z + r
+			);
+			if (support.isEmpty()) {
+				return false;
+			}
+		}
+		return checkedCount >= 2;
+	}
+
+	private void dampRelativeLimbVelocity(int pivotIdx, int tipIdx, double retention) {
+		RagdollParticle pivot = this.particles[pivotIdx];
+		RagdollParticle tip = this.particles[tipIdx];
+		double pvx = pivot.x - pivot.prevX;
+		double pvy = pivot.y - pivot.prevY;
+		double pvz = pivot.z - pivot.prevZ;
+		double tvx = tip.x - tip.prevX;
+		double tvy = tip.y - tip.prevY;
+		double tvz = tip.z - tip.prevZ;
+
+		double relVx = (tvx - pvx) * retention;
+		double relVy = (tvy - pvy) * retention;
+		double relVz = (tvz - pvz) * retention;
+
+		tip.prevX = tip.x - (pvx + relVx);
+		tip.prevY = tip.y - (pvy + relVy);
+		tip.prevZ = tip.z - (pvz + relVz);
+	}
+
+	/**
 	 * Extracts the right-handed orthonormal torso frame (eX = Left, eY = Down, eZ = Back)
 	 * and shape-matches the 7 torso particles to their exact anatomical rest offsets so the
 	 * torso never buckles or collapses its shoulder/hip sockets into the chest.
@@ -374,9 +420,9 @@ public final class RagdollSkeleton {
 		double u = this.pixelUnit;
 
 		// 1. Primary spine axis eY (Down: neck -> pelvis)
-		eY[0] = (pelvis.x - neck.x) + 0.25 * (0.5 * (leftHip.x + rightHip.x) - 0.5 * (leftShoulder.x + rightShoulder.x));
-		eY[1] = (pelvis.y - neck.y) + 0.25 * (0.5 * (leftHip.y + rightHip.y) - 0.5 * (leftShoulder.y + rightShoulder.y));
-		eY[2] = (pelvis.z - neck.z) + 0.25 * (0.5 * (leftHip.z + rightHip.z) - 0.5 * (leftShoulder.z + rightShoulder.z));
+		eY[0] = (pelvis.x - neck.x) + 0.20 * (0.5 * (leftHip.x + rightHip.x) - 0.5 * (leftShoulder.x + rightShoulder.x));
+		eY[1] = (pelvis.y - neck.y) + 0.20 * (0.5 * (leftHip.y + rightHip.y) - 0.5 * (leftShoulder.y + rightShoulder.y));
+		eY[2] = (pelvis.z - neck.z) + 0.20 * (0.5 * (leftHip.z + rightHip.z) - 0.5 * (leftShoulder.z + rightShoulder.z));
 		RagdollTransform.normalize(eY);
 
 		// 2. Lateral axis eX (Left: rightShoulder -> leftShoulder + hip contribution)
@@ -393,7 +439,7 @@ public final class RagdollSkeleton {
 		RagdollTransform.cross(eX, eY, eZ);
 		RagdollTransform.normalize(eZ);
 
-		// 4. Compute torso center (midpoint between neck and pelvis at 6u below neck)
+		// 4. Compute torso center anchored strongly to the heavy spine core (NECK + PELVIS)
 		double spineMidX = 0.5 * (neck.x + pelvis.x);
 		double spineMidY = 0.5 * (neck.y + pelvis.y);
 		double spineMidZ = 0.5 * (neck.z + pelvis.z);
@@ -406,9 +452,9 @@ public final class RagdollSkeleton {
 		double hipMidY = 0.5 * (leftHip.y + rightHip.y) - 6.0 * u * eY[1];
 		double hipMidZ = 0.5 * (leftHip.z + rightHip.z) - 6.0 * u * eY[2];
 
-		double midX = 0.5 * spineMidX + 0.25 * shoulderMidX + 0.25 * hipMidX;
-		double midY = 0.5 * spineMidY + 0.25 * shoulderMidY + 0.25 * hipMidY;
-		double midZ = 0.5 * spineMidZ + 0.25 * shoulderMidZ + 0.25 * hipMidZ;
+		double midX = 0.70 * spineMidX + 0.15 * shoulderMidX + 0.15 * hipMidX;
+		double midY = 0.70 * spineMidY + 0.15 * shoulderMidY + 0.15 * hipMidY;
+		double midZ = 0.70 * spineMidZ + 0.15 * shoulderMidZ + 0.15 * hipMidZ;
 
 		// 5. Shape-match all 7 torso nodes to exact rigid coordinates in (eX, eY, eZ)
 		neck.x = midX - 6.0 * u * eY[0];
@@ -442,24 +488,22 @@ public final class RagdollSkeleton {
 
 	/**
 	 * Prevents all 5 limbs (head, left/right arms, left/right legs) from clipping into the
-	 * torso volume [-4u, +4u] x [0, 12u] x [-2u, +2u] or the head volume in torso-local space.
+	 * torso volume [-4u, +4u] x [0, 12u] x [-2u, +2u] or the head volume in torso-local space,
+	 * while allowing arms to naturally drape and rest on the chest, back, or sides.
 	 */
 	private void solveTorsoLimbCollisions(double[] eX, double[] eY, double[] eZ) {
 		double u = this.pixelUnit;
 
-		// 1. Left Arm (pivot at +5u, +2u, 0; length 10u; inner face at x_arm = -1u):
-		// Keep LEFT_HAND outside the torso & head lateral plane (x_t >= 5.3u beside torso, >= 4.8u in front/back)
-		// and prevent upside-down shoulder inversion (y_t >= 2.0u).
+		// 1. Left Arm (pivot at +5u, +2u, 0; length 10u)
 		clampLimbInTorsoSpace(LEFT_SHOULDER, LEFT_HAND, 10.0 * u, eX, eY, eZ, true, false);
 
-		// 2. Right Arm (pivot at -5u, +2u, 0; length 10u; inner face at x_arm = +1u):
+		// 2. Right Arm (pivot at -5u, +2u, 0; length 10u)
 		clampLimbInTorsoSpace(RIGHT_SHOULDER, RIGHT_HAND, 10.0 * u, eX, eY, eZ, false, false);
 
-		// 3. Left Leg (pivot at +1.9u, +12u, 0; length 10.2u):
-		// Keep LEFT_FOOT below the torso hip plane (y_t >= 15.5u) and on the left side of the midline (x_t >= 1.9u).
+		// 3. Left Leg (pivot at +1.9u, +12u, 0; length 10.2u)
 		clampLimbInTorsoSpace(LEFT_HIP, LEFT_FOOT, 10.2 * u, eX, eY, eZ, true, true);
 
-		// 4. Right Leg (pivot at -1.9u, +12u, 0; length 10.2u):
+		// 4. Right Leg (pivot at -1.9u, +12u, 0; length 10.2u)
 		clampLimbInTorsoSpace(RIGHT_HIP, RIGHT_FOOT, 10.2 * u, eX, eY, eZ, false, true);
 
 		// 5. Head (pivot at 0, 0, 0; length 7u):
@@ -517,44 +561,68 @@ public final class RagdollSkeleton {
 		double zt = dx * eZ[0] + dy * eZ[1] + dz * eZ[2];
 
 		boolean modified = false;
+		boolean clampedZ = false;
 		if (!isLeg) {
-			// Arm vs Torso & Head exclusion:
-			// Torso spans x_t in [-4u, +4u], y_t in [0, 12u], z_t in [-2u, +2u].
-			// Left arm pivot is at (+5u, +2u, 0) with inner face 1u inward (at +4u when straight down).
-			double minOutwardX = (Math.abs(zt) < 4.4 * u) ? 5.4 * u : 4.8 * u;
-			if (isLeft) {
-				if (xt < minOutwardX) {
-					xt = minOutwardX;
+			// Arm vs 3D Torso Box surface contact:
+			// Torso box is [-4u, +4u] in X, [0, 12u] in Y, [-2u, +2u] in Z.
+			// Including the arm's 2u half-thickness, the surface boundary is |x_t| = 5.4u, |z_t| = 3.8u.
+			// If the hand enters the torso box (|z_t| < 3.8u and inward of 5.4u), push it out to the
+			// nearest surface (front chest, back, or lateral side) so the arm can naturally rest on the chest or side!
+			double sideBound = 5.4 * u;
+			double depthBound = 3.8 * u;
+			if (Math.abs(zt) < depthBound && yt > -1.0 * u && yt < 13.5 * u) {
+				if (isLeft && xt < sideBound) {
+					double penSide = sideBound - xt;
+					double penFrontBack = depthBound - Math.abs(zt);
+					if (penFrontBack < penSide && xt > 0.5 * u && Math.abs(zt) > 0.5 * u) {
+						zt = (zt < 0.0) ? -depthBound : depthBound;
+						clampedZ = true;
+					} else {
+						xt = sideBound;
+					}
 					modified = true;
-				}
-			} else {
-				if (xt > -minOutwardX) {
-					xt = -minOutwardX;
+				} else if (!isLeft && xt > -sideBound) {
+					double penSide = xt - (-sideBound);
+					double penFrontBack = depthBound - Math.abs(zt);
+					if (penFrontBack < penSide && xt < -0.5 * u && Math.abs(zt) > 0.5 * u) {
+						zt = (zt < 0.0) ? -depthBound : depthBound;
+						clampedZ = true;
+					} else {
+						xt = -sideBound;
+					}
 					modified = true;
 				}
 			}
-			// Prevent arm from inverting upside-down above shoulder (which flips the +3u outer arm width into the head/neck)
-			double minArmY = 2.2 * u;
+			// Also prevent arm from crossing past the opposite shoulder midline
+			if (isLeft && xt < 1.0 * u) {
+				xt = 1.0 * u;
+				modified = true;
+			} else if (!isLeft && xt > -1.0 * u) {
+				xt = -1.0 * u;
+				modified = true;
+			}
+			// Prevent arm from inverting upside-down above shoulder into the head
+			double minArmY = 2.0 * u;
 			if (yt < minArmY) {
 				yt = minArmY;
 				modified = true;
 			}
 		} else {
 			// Leg vs Torso & Contralateral Leg exclusion:
-			// Hip pivot is at (+/-1.9u, +12u, 0). Keep foot below y_t >= 15.8u so the leg never folds upward into the torso.
-			double minLegY = 15.8 * u;
+			// Hip pivot is at (+/-1.9u, +12u, 0). Keep foot below y_t >= 15.2u so the leg never folds upward into the torso.
+			double minLegY = 15.2 * u;
 			if (yt < minLegY) {
 				yt = minLegY;
 				modified = true;
 			}
-			// Prevent backward scorpion hyperextension into the lower back
-			double maxBackZ = 5.0 * u;
+			// Allow natural downward droop over ledges while preventing extreme backward hyperextension
+			double maxBackZ = 7.5 * u;
 			if (zt > maxBackZ) {
 				zt = maxBackZ;
 				modified = true;
 			}
-			// Keep each leg on its own side of the sagittal plane so left and right legs don't cross through each other
-			double minOutwardLegX = 1.9 * u;
+			// Keep each leg on its own side of the sagittal plane
+			double minOutwardLegX = 1.5 * u;
 			if (isLeft) {
 				if (xt < minOutwardLegX) {
 					xt = minOutwardLegX;
@@ -569,7 +637,7 @@ public final class RagdollSkeleton {
 		}
 
 		if (modified) {
-			// Re-normalize to exact limbLength from the joint pivot
+			// Re-normalize to exact limbLength from the joint pivot while preserving the clamped surface plane
 			double pvx = (pivot.x - neck.x) * eX[0] + (pivot.y - neck.y) * eX[1] + (pivot.z - neck.z) * eX[2];
 			double pvy = (pivot.x - neck.x) * eY[0] + (pivot.y - neck.y) * eY[1] + (pivot.z - neck.z) * eY[2];
 			double pvz = (pivot.x - neck.x) * eZ[0] + (pivot.y - neck.y) * eZ[1] + (pivot.z - neck.z) * eZ[2];
@@ -577,12 +645,22 @@ public final class RagdollSkeleton {
 			double relX = xt - pvx;
 			double relY = yt - pvy;
 			double relZ = zt - pvz;
-			double len = Math.sqrt(relX * relX + relY * relY + relZ * relZ);
-			if (len > 1.0e-8) {
-				double scale = limbLength / len;
-				xt = pvx + relX * scale;
-				yt = pvy + relY * scale;
-				zt = pvz + relZ * scale;
+			if (clampedZ) {
+				double remSq = limbLength * limbLength - relZ * relZ;
+				double xyLen = Math.hypot(relX, relY);
+				if (remSq > 0.0 && xyLen > 1.0e-8) {
+					double scale = Math.sqrt(remSq) / xyLen;
+					xt = pvx + relX * scale;
+					yt = pvy + relY * scale;
+				}
+			} else {
+				double len = Math.sqrt(relX * relX + relY * relY + relZ * relZ);
+				if (len > 1.0e-8) {
+					double scale = limbLength / len;
+					xt = pvx + relX * scale;
+					yt = pvy + relY * scale;
+					zt = pvz + relZ * scale;
+				}
 			}
 			applyTorsoLocalPosition(neck, tip, xt, yt, zt, eX, eY, eZ);
 		}
@@ -607,28 +685,34 @@ public final class RagdollSkeleton {
 		double corrZ = newZ - tip.z;
 		double corrLenSq = corrX * corrX + corrY * corrY + corrZ * corrZ;
 
+		// Capture current velocity BEFORE modifying position
+		double vx = tip.x - tip.prevX;
+		double vy = tip.y - tip.prevY;
+		double vz = tip.z - tip.prevZ;
+
 		tip.x = newX;
 		tip.y = newY;
 		tip.z = newZ;
 
-		// Damp velocity component moving against the collision normal
+		// Remove inward velocity (moving against corr) and carry prevX along with the position shift
+		// so that torso surface clamping is 100% inelastic (zero phantom outward bounce!).
 		if (corrLenSq > 1.0e-12) {
-			double vx = tip.x - tip.prevX;
-			double vy = tip.y - tip.prevY;
-			double vz = tip.z - tip.prevZ;
 			double vDotCorr = vx * corrX + vy * corrY + vz * corrZ;
 			if (vDotCorr < 0.0) {
 				double proj = vDotCorr / corrLenSq;
-				tip.prevX += corrX * proj;
-				tip.prevY += corrY * proj;
-				tip.prevZ += corrZ * proj;
+				vx -= corrX * proj;
+				vy -= corrY * proj;
+				vz -= corrZ * proj;
 			}
 		}
+		tip.prevX = tip.x - vx;
+		tip.prevY = tip.y - vy;
+		tip.prevZ = tip.z - vz;
 	}
 
 	/**
 	 * Resolves 3D capsule-vs-capsule collisions between all limb segments so arms and legs
-	 * never clip through each other or the head.
+	 * never clip through each other or the head, and can rest naturally on each other.
 	 */
 	private void solveLimbCapsuleCollisions() {
 		double u = this.pixelUnit;
@@ -733,7 +817,7 @@ public final class RagdollSkeleton {
 
 		if (distSq < minDist * minDist && distSq > 1.0e-12) {
 			double dist = Math.sqrt(distSq);
-			double pen = minDist - dist;
+			double pen = (minDist - dist) * 0.55; // Soft relaxation per iteration
 			double nx = dx / dist;
 			double ny = dy / dist;
 			double nz = dz / dist;
@@ -744,12 +828,42 @@ public final class RagdollSkeleton {
 			if (wSum > 1.0e-9) {
 				double pushP = pen * (wp / wSum);
 				double pushQ = pen * (wq / wSum);
-				p1.x += nx * pushP;
-				p1.y += ny * pushP;
-				p1.z += nz * pushP;
-				q1.x -= nx * pushQ;
-				q1.y -= ny * pushQ;
-				q1.z -= nz * pushQ;
+				double dpx = nx * pushP;
+				double dpy = ny * pushP;
+				double dpz = nz * pushP;
+				double dqx = -nx * pushQ;
+				double dqy = -ny * pushQ;
+				double dqz = -nz * pushQ;
+
+				double pvX = p1.x - p1.prevX, pvY = p1.y - p1.prevY, pvZ = p1.z - p1.prevZ;
+				double qvX = q1.x - q1.prevX, qvY = q1.y - q1.prevY, qvZ = q1.z - q1.prevZ;
+
+				p1.x += dpx;
+				p1.y += dpy;
+				p1.z += dpz;
+				q1.x += dqx;
+				q1.y += dqy;
+				q1.z += dqz;
+
+				// Damp approaching relative normal velocity so limbs rest against each other without bouncing
+				double relVn = (pvX - qvX) * nx + (pvY - qvY) * ny + (pvZ - qvZ) * nz;
+				if (relVn < 0.0) {
+					double shareP = wp / wSum;
+					double shareQ = wq / wSum;
+					pvX -= nx * relVn * shareP;
+					pvY -= ny * relVn * shareP;
+					pvZ -= nz * relVn * shareP;
+					qvX += nx * relVn * shareQ;
+					qvY += ny * relVn * shareQ;
+					qvZ += nz * relVn * shareQ;
+				}
+
+				p1.prevX = p1.x - pvX;
+				p1.prevY = p1.y - pvY;
+				p1.prevZ = p1.z - pvZ;
+				q1.prevX = q1.x - qvX;
+				q1.prevY = q1.y - qvY;
+				q1.prevZ = q1.z - qvZ;
 			}
 		}
 	}
@@ -865,11 +979,24 @@ public final class RagdollSkeleton {
 					}
 				}
 
-				double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.45);
+				double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.85);
+				double vtSpeedSq = vtX * vtX + vtY * vtY + vtZ * vtZ;
+				// Static friction threshold (stiction): if tangential speed is below threshold, stop sliding completely
+				double staticThreshold = 0.012 * groundFriction;
+				if (vtSpeedSq < staticThreshold * staticThreshold) {
+					vtX = 0.0;
+					vtY = 0.0;
+					vtZ = 0.0;
+				} else {
+					vtX *= slipScale;
+					vtY *= slipScale;
+					vtZ *= slipScale;
+				}
+
 				double newVn = vn < -0.015 ? -vn * bounciness : 0.0;
-				double newVx = vtX * slipScale + nx * newVn;
-				double newVy = vtY * slipScale + ny * newVn;
-				double newVz = vtZ * slipScale + nz * newVn;
+				double newVx = vtX + nx * newVn;
+				double newVy = vtY + ny * newVn;
+				double newVz = vtZ + nz * newVn;
 
 				p.prevX = p.x - newVx;
 				p.prevY = p.y - newVy;

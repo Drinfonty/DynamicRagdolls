@@ -1,10 +1,8 @@
 package com.drinfonty.ragdolls.config;
 
+import com.drinfonty.ragdolls.RagdollsMod;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
@@ -38,48 +36,36 @@ public class RagdollsConfig {
 	}
 
 	public static RagdollsConfig load() {
-		RagdollsConfig config = new RagdollsConfig();
+		RagdollsConfig config = null;
 		if (CONFIG_FILE.exists()) {
 			try (FileReader reader = new FileReader(CONFIG_FILE)) {
-				JsonElement element = JsonParser.parseReader(reader);
-				if (element != null && element.isJsonObject()) {
-					JsonObject obj = element.getAsJsonObject();
-					if (obj.has("ragdollsEnabled")) config.ragdollsEnabled = obj.get("ragdollsEnabled").getAsBoolean();
-					if (obj.has("entityScope")) config.entityScope = obj.get("entityScope").getAsString();
-					if (obj.has("jointStiffness")) config.jointStiffness = obj.get("jointStiffness").getAsString();
-					if (obj.has("waterBuoyancy")) config.waterBuoyancy = obj.get("waterBuoyancy").getAsBoolean();
-					if (obj.has("renderArmorAndItems")) config.renderArmorAndItems = obj.get("renderArmorAndItems").getAsBoolean();
-					if (obj.has("deathSmokeParticles")) config.deathSmokeParticles = obj.get("deathSmokeParticles").getAsBoolean();
-					if (obj.has("groundDustParticles")) config.groundDustParticles = obj.get("groundDustParticles").getAsBoolean();
-					if (obj.has("collisionSounds")) config.collisionSounds = obj.get("collisionSounds").getAsBoolean();
-					if (obj.has("ragdollLifetimeSeconds")) config.ragdollLifetimeSeconds = obj.get("ragdollLifetimeSeconds").getAsInt();
-					if (obj.has("maxActiveRagdolls")) config.maxActiveRagdolls = obj.get("maxActiveRagdolls").getAsInt();
-					if (obj.has("knockbackMultiplier")) config.knockbackMultiplier = obj.get("knockbackMultiplier").getAsFloat();
-					if (obj.has("gravityScale")) config.gravityScale = obj.get("gravityScale").getAsFloat();
-					if (obj.has("bounciness")) config.bounciness = obj.get("bounciness").getAsFloat();
-					if (obj.has("groundFriction")) config.groundFriction = obj.get("groundFriction").getAsFloat();
-				}
+				config = GSON.fromJson(reader, RagdollsConfig.class);
 			} catch (Exception e) {
-				System.err.println("[Ragdolls] Failed to load config: " + e.getMessage());
+				RagdollsMod.LOGGER.error("Failed to load config", e);
 			}
 		}
-
-		// Fallbacks & validation
-		if (config.entityScope == null || (!config.entityScope.equals("PlayersOnly") && !config.entityScope.equals("Humanoids"))) {
-			config.entityScope = "Humanoids";
+		if (config == null) {
+			config = new RagdollsConfig();
 		}
-		if (config.jointStiffness == null || (!config.jointStiffness.equals("Loose") && !config.jointStiffness.equals("Natural") && !config.jointStiffness.equals("Stiff"))) {
-			config.jointStiffness = "Natural";
-		}
-		config.ragdollLifetimeSeconds = Math.max(1, Math.min(60, config.ragdollLifetimeSeconds));
-		config.maxActiveRagdolls = Math.max(4, Math.min(100, config.maxActiveRagdolls));
-		config.knockbackMultiplier = Math.max(0.2f, Math.min(3.0f, config.knockbackMultiplier));
-		config.gravityScale = Math.max(0.2f, Math.min(2.0f, config.gravityScale));
-		config.bounciness = Math.max(0.0f, Math.min(0.8f, config.bounciness));
-		config.groundFriction = Math.max(0.1f, Math.min(1.0f, config.groundFriction));
 
+		config.validate();
 		config.save();
 		return config;
+	}
+
+	public void validate() {
+		if (!"PlayersOnly".equals(this.entityScope) && !"Humanoids".equals(this.entityScope)) {
+			this.entityScope = "Humanoids";
+		}
+		if (!"Loose".equals(this.jointStiffness) && !"Natural".equals(this.jointStiffness) && !"Stiff".equals(this.jointStiffness)) {
+			this.jointStiffness = "Natural";
+		}
+		this.ragdollLifetimeSeconds = Math.max(1, Math.min(60, this.ragdollLifetimeSeconds));
+		this.maxActiveRagdolls = Math.max(4, Math.min(100, this.maxActiveRagdolls));
+		this.knockbackMultiplier = Math.max(0.2f, Math.min(3.0f, this.knockbackMultiplier));
+		this.gravityScale = Math.max(0.2f, Math.min(2.0f, this.gravityScale));
+		this.bounciness = Math.max(0.0f, Math.min(0.8f, this.bounciness));
+		this.groundFriction = Math.max(0.1f, Math.min(1.0f, this.groundFriction));
 	}
 
 	public void save() {
@@ -92,7 +78,7 @@ public class RagdollsConfig {
 				GSON.toJson(this, writer);
 			}
 		} catch (Exception e) {
-			System.err.println("[Ragdolls] Failed to save config: " + e.getMessage());
+			RagdollsMod.LOGGER.error("Failed to save config", e);
 		}
 	}
 

@@ -1,22 +1,17 @@
 package com.drinfonty.ragdolls.neoforge.client;
 
-import com.drinfonty.ragdolls.RagdollsMod;
 import com.drinfonty.ragdolls.client.ClientRagdollManager;
 import net.minecraft.client.Minecraft;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 
-@EventBusSubscriber(modid = RagdollsMod.MOD_ID, value = Dist.CLIENT)
 public final class RagdollsNeoForgeClient {
 	private RagdollsNeoForgeClient() {
 	}
 
-	public static void init(IEventBus modBus) {
+	public static void init() {
 		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> {
 			Minecraft mc = Minecraft.getInstance();
 			if (mc != null && mc.level != null && !mc.isPaused()) {
