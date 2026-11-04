@@ -191,7 +191,8 @@ public final class ClientRagdollManager {
 				coneScale,
 				solverIterations,
 				groundDust,
-				hitSounds
+				hitSounds,
+				instance.getEntityId()
 			);
 		}
 	}

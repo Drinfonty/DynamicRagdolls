@@ -484,5 +484,77 @@ class RagdollPhysicsTest {
 			"Expected unsupported foot to drop downward into the hole, settledY=" + settledFootY + ", currentY=" + targetFoot.y
 		);
 	}
+
+	@Test
+	void testEntityTouchWakesAndNudgesSettledRagdoll() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.25, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.10, 0.05, 0.05
+		);
+
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to settle on the flat floor before entity touches it");
+
+		double settledRootX = skeleton.getRootX();
+		double settledRootZ = skeleton.getRootZ();
+		final double[] entityCenterX = new double[]{settledRootX - 0.45};
+		final double entityVx = 0.14;
+
+		RagdollWorld entityWalkingWorld = new RagdollWorld() {
+			@Override
+			public List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				return FLAT_FLOOR_WORLD.getCollisionBoxes(minX, minY, minZ, maxX, maxY, maxZ);
+			}
+
+			@Override
+			public List<EntityCollider> getEntityColliders(
+				double minX, double minY, double minZ,
+				double maxX, double maxY, double maxZ,
+				int excludeEntityId
+			) {
+				EntityCollider playerCollider = new EntityCollider(
+					entityCenterX[0] - 0.3, 0.0, settledRootZ - 0.3,
+					entityCenterX[0] + 0.3, 1.8, settledRootZ + 0.3,
+					entityVx, 0.0, 0.0
+				);
+				if (playerCollider.intersects(minX, minY, minZ, maxX, maxY, maxZ)) {
+					return List.of(playerCollider);
+				}
+				return List.of();
+			}
+
+			@Override
+			public boolean isWater(double x, double y, double z) {
+				return false;
+			}
+		};
+
+		// First step when entity overlaps the settled ragdoll should wake it up
+		skeleton.step(entityWalkingWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		assertFalse(skeleton.isSettled(), "Expected settled ragdoll to wake up when touched by an entity");
+
+		// Walk the entity across the ragdoll in +X over 10 ticks
+		for (int tick = 0; tick < 10; tick++) {
+			entityCenterX[0] += entityVx;
+			skeleton.step(entityWalkingWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+
+		assertTrue(
+			skeleton.getRootX() > settledRootX + 0.15,
+			"Expected ragdoll to be nudged forward in +X by the walking entity, settledX=" + settledRootX + ", currentX=" + skeleton.getRootX()
+		);
+
+		// Move entity far away and verify ragdoll re-settles cleanly
+		entityCenterX[0] = 50.0;
+		for (int tick = 0; tick < 40; tick++) {
+			skeleton.step(entityWalkingWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to re-settle after entity walks away");
+	}
 }
 

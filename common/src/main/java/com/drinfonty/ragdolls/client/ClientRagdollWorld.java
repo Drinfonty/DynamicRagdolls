@@ -11,15 +11,20 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * ClientLevel-backed implementation of {@link RagdollWorld} for block VoxelShape collision,
- * water buoyancy queries, ground dust particles, and impact sounds.
+ * entity nudging queries, water buoyancy queries, ground dust particles, and impact sounds.
  */
 public final class ClientRagdollWorld implements RagdollWorld {
 	private final ClientLevel level;
@@ -71,6 +76,50 @@ public final class ClientRagdollWorld implements RagdollWorld {
 			}
 		}
 		return boxes;
+	}
+
+	@Override
+	public List<EntityCollider> getEntityColliders(
+		double minX, double minY, double minZ,
+		double maxX, double maxY, double maxZ,
+		int excludeEntityId
+	) {
+		AABB queryBox = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+		List<Entity> entities = this.level.getEntities((Entity) null, queryBox, entity ->
+			entity.getId() != excludeEntityId
+				&& entity.isAlive()
+				&& !entity.isSpectator()
+				&& !entity.noPhysics
+				&& (entity instanceof LivingEntity || entity instanceof VehicleEntity || entity instanceof Projectile)
+		);
+		if (entities.isEmpty()) {
+			return List.of();
+		}
+
+		List<EntityCollider> colliders = new ArrayList<>(entities.size());
+		for (Entity entity : entities) {
+			AABB box = entity.getBoundingBox();
+			if (box.getXsize() <= 1.0e-4 || box.getYsize() <= 1.0e-4 || box.getZsize() <= 1.0e-4) {
+				continue;
+			}
+			double posVx = entity.getX() - entity.xo;
+			double posVy = entity.getY() - entity.yo;
+			double posVz = entity.getZ() - entity.zo;
+			Vec3 delta = entity.getDeltaMovement();
+
+			double posHorizSq = posVx * posVx + posVz * posVz;
+			double deltaHorizSq = delta.x * delta.x + delta.z * delta.z;
+			double vx = posHorizSq >= deltaHorizSq ? posVx : delta.x;
+			double vy = Math.abs(posVy) >= Math.abs(delta.y) ? posVy : delta.y;
+			double vz = posHorizSq >= deltaHorizSq ? posVz : delta.z;
+
+			colliders.add(new EntityCollider(
+				box.minX, box.minY, box.minZ,
+				box.maxX, box.maxY, box.maxZ,
+				vx, vy, vz
+			));
+		}
+		return colliders;
 	}
 
 	@Override

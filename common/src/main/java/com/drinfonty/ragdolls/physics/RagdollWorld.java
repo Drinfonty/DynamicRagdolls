@@ -14,10 +14,33 @@ public interface RagdollWorld {
 		}
 	}
 
+	record EntityCollider(
+		double minX, double minY, double minZ,
+		double maxX, double maxY, double maxZ,
+		double vx, double vy, double vz
+	) {
+		public boolean intersects(double bMinX, double bMinY, double bMinZ, double bMaxX, double bMaxY, double bMaxZ) {
+			return this.maxX > bMinX && this.minX < bMaxX
+				&& this.maxY > bMinY && this.minY < bMaxY
+				&& this.maxZ > bMinZ && this.minZ < bMaxZ;
+		}
+	}
+
 	/**
 	 * Returns world-space solid collision boxes overlapping the given query AABB.
 	 */
 	List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ);
+
+	/**
+	 * Returns live entity colliders overlapping the given query AABB, excluding {@code excludeEntityId}.
+	 */
+	default List<EntityCollider> getEntityColliders(
+		double minX, double minY, double minZ,
+		double maxX, double maxY, double maxZ,
+		int excludeEntityId
+	) {
+		return List.of();
+	}
 
 	/**
 	 * Returns true if the given world-space point is submerged in water or fluid.

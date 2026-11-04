@@ -199,20 +199,41 @@ public final class RagdollSkeleton {
 		boolean groundDustParticles,
 		boolean collisionSounds
 	) {
+		step(
+			world,
+			gravityScale,
+			bounciness,
+			groundFriction,
+			waterBuoyancy,
+			jointConeScale,
+			solverIterations,
+			groundDustParticles,
+			collisionSounds,
+			-1
+		);
+	}
+
+	/**
+	 * Advances the ragdoll physics simulation by one client tick (20 Hz), excluding {@code excludeEntityId}
+	 * from entity nudging queries.
+	 */
+	public void step(
+		RagdollWorld world,
+		float gravityScale,
+		float bounciness,
+		float groundFriction,
+		boolean waterBuoyancy,
+		float jointConeScale,
+		int solverIterations,
+		boolean groundDustParticles,
+		boolean collisionSounds,
+		int excludeEntityId
+	) {
 		if (this.soundCooldown > 0) {
 			this.soundCooldown--;
 		}
 		for (RagdollParticle p : this.particles) {
 			p.snapshotRenderPosition();
-		}
-
-		if (this.settled) {
-			if (!isStillSupported(world)) {
-				this.settled = false;
-				this.settledTicks = 0;
-			} else {
-				return;
-			}
 		}
 
 		double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
@@ -225,6 +246,22 @@ public final class RagdollSkeleton {
 			if (p.y > maxY) maxY = p.y;
 			if (p.z > maxZ) maxZ = p.z;
 		}
+
+		List<RagdollWorld.EntityCollider> entityColliders = world.getEntityColliders(
+			minX - 0.5, minY - 0.5, minZ - 0.5,
+			maxX + 0.5, maxY + 0.5, maxZ + 0.5,
+			excludeEntityId
+		);
+
+		if (this.settled) {
+			if (hasEntityContact(entityColliders) || !isStillSupported(world)) {
+				this.settled = false;
+				this.settledTicks = 0;
+			} else {
+				return;
+			}
+		}
+
 		List<RagdollWorld.Box> worldBoxes = world.getCollisionBoxes(
 			minX - 1.2, minY - 1.5, minZ - 1.2,
 			maxX + 1.2, maxY + 1.2, maxZ + 1.2
@@ -240,6 +277,7 @@ public final class RagdollSkeleton {
 		double[] torsoEy = new double[3];
 		double[] torsoEz = new double[3];
 
+		boolean nudgedByEntity = false;
 		int iterations = Math.max(2, solverIterations);
 		for (int sub = 0; sub < SUBSTEPS; sub++) {
 			for (RagdollParticle p : this.particles) {
@@ -261,6 +299,10 @@ public final class RagdollSkeleton {
 				p.y += vy + accelY;
 				p.z += vz;
 				p.onGround = false;
+			}
+
+			if (!entityColliders.isEmpty()) {
+				nudgedByEntity |= solveEntityNudges(entityColliders);
 			}
 
 			for (int iter = 0; iter < iterations; iter++) {
@@ -340,7 +382,7 @@ public final class RagdollSkeleton {
 			}
 		}
 
-		if (groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
+		if (!nudgedByEntity && groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
 			this.settledTicks++;
 			if (this.settledTicks >= SETTLE_TICKS_REQUIRED) {
 				this.settled = true;
@@ -353,6 +395,174 @@ public final class RagdollSkeleton {
 			}
 		} else {
 			this.settledTicks = 0;
+		}
+	}
+
+	private boolean hasEntityContact(List<RagdollWorld.EntityCollider> entityColliders) {
+		if (entityColliders.isEmpty()) {
+			return false;
+		}
+		for (RagdollWorld.EntityCollider e : entityColliders) {
+			double cx = 0.5 * (e.minX() + e.maxX());
+			double cz = 0.5 * (e.minZ() + e.maxZ());
+			double eRadius = 0.25 * ((e.maxX() - e.minX()) + (e.maxZ() - e.minZ()));
+			for (int i = 0; i < PARTICLE_COUNT; i++) {
+				if (i == CHEST_FRONT) {
+					continue;
+				}
+				RagdollParticle p = this.particles[i];
+				if (p.y + p.radius <= e.minY() || p.y - p.radius >= e.maxY()) {
+					continue;
+				}
+				double dx = p.x - cx;
+				double dz = p.z - cz;
+				double minDist = eRadius + p.radius;
+				if (dx * dx + dz * dz < minDist * minDist) {
+					return true;
+				}
+			}
+			if (isBoneMidpointOverlappingEntity(NECK, PELVIS, e, cx, cz, eRadius)
+				|| isBoneMidpointOverlappingEntity(LEFT_SHOULDER, LEFT_HAND, e, cx, cz, eRadius)
+				|| isBoneMidpointOverlappingEntity(RIGHT_SHOULDER, RIGHT_HAND, e, cx, cz, eRadius)
+				|| isBoneMidpointOverlappingEntity(LEFT_HIP, LEFT_FOOT, e, cx, cz, eRadius)
+				|| isBoneMidpointOverlappingEntity(RIGHT_HIP, RIGHT_FOOT, e, cx, cz, eRadius)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean isBoneMidpointOverlappingEntity(
+		int idxA,
+		int idxB,
+		RagdollWorld.EntityCollider e,
+		double cx,
+		double cz,
+		double eRadius
+	) {
+		RagdollParticle pA = this.particles[idxA];
+		RagdollParticle pB = this.particles[idxB];
+		double mx = 0.5 * (pA.x + pB.x);
+		double my = 0.5 * (pA.y + pB.y);
+		double mz = 0.5 * (pA.z + pB.z);
+		double mRadius = 0.5 * (pA.radius + pB.radius);
+		if (my + mRadius <= e.minY() || my - mRadius >= e.maxY()) {
+			return false;
+		}
+		double dx = mx - cx;
+		double dz = mz - cz;
+		double minDist = eRadius + mRadius;
+		return dx * dx + dz * dz < minDist * minDist;
+	}
+
+	private boolean solveEntityNudges(List<RagdollWorld.EntityCollider> entityColliders) {
+		boolean nudged = false;
+		for (RagdollWorld.EntityCollider e : entityColliders) {
+			for (int i = 0; i < PARTICLE_COUNT; i++) {
+				if (i == CHEST_FRONT) {
+					continue;
+				}
+				RagdollParticle p = this.particles[i];
+				nudged |= nudgePairByEntity(p, p, 1.0, 0.0, e);
+			}
+			nudged |= nudgePairByEntity(this.particles[NECK], this.particles[PELVIS], 0.5, 0.5, e);
+			nudged |= nudgePairByEntity(this.particles[LEFT_SHOULDER], this.particles[LEFT_HAND], 0.5, 0.5, e);
+			nudged |= nudgePairByEntity(this.particles[RIGHT_SHOULDER], this.particles[RIGHT_HAND], 0.5, 0.5, e);
+			nudged |= nudgePairByEntity(this.particles[LEFT_HIP], this.particles[LEFT_FOOT], 0.5, 0.5, e);
+			nudged |= nudgePairByEntity(this.particles[RIGHT_HIP], this.particles[RIGHT_FOOT], 0.5, 0.5, e);
+		}
+		return nudged;
+	}
+
+	private static boolean nudgePairByEntity(
+		RagdollParticle pA,
+		RagdollParticle pB,
+		double weightA,
+		double weightB,
+		RagdollWorld.EntityCollider e
+	) {
+		double px = weightA * pA.x + weightB * pB.x;
+		double py = weightA * pA.y + weightB * pB.y;
+		double pz = weightA * pA.z + weightB * pB.z;
+		double pRadius = weightA * pA.radius + weightB * pB.radius;
+
+		if (py + pRadius <= e.minY() || py - pRadius >= e.maxY()) {
+			return false;
+		}
+
+		double cx = 0.5 * (e.minX() + e.maxX());
+		double cz = 0.5 * (e.minZ() + e.maxZ());
+		double eRadius = 0.25 * ((e.maxX() - e.minX()) + (e.maxZ() - e.minZ()));
+		double minDist = eRadius + pRadius;
+
+		double dx = px - cx;
+		double dz = pz - cz;
+		double distSq = dx * dx + dz * dz;
+		if (distSq >= minDist * minDist) {
+			return false;
+		}
+
+		double dist = Math.sqrt(distSq);
+		double subVx = e.vx() / SUBSTEPS;
+		double subVz = e.vz() / SUBSTEPS;
+
+		double nx;
+		double nz;
+		if (dist > 1.0e-5) {
+			nx = dx / dist;
+			nz = dz / dist;
+		} else if (subVx * subVx + subVz * subVz > 1.0e-8) {
+			double vLen = Math.sqrt(subVx * subVx + subVz * subVz);
+			nx = subVx / vLen;
+			nz = subVz / vLen;
+		} else {
+			nx = 1.0;
+			nz = 0.0;
+		}
+
+		double penetration = minDist - dist;
+		double push = penetration * 0.35;
+		double pushX = nx * push;
+		double pushZ = nz * push;
+
+		applyWeightedNudge(pA, weightA, pushX, pushZ, subVx, subVz, nx, nz);
+		if (weightB > 0.0) {
+			applyWeightedNudge(pB, weightB, pushX, pushZ, subVx, subVz, nx, nz);
+		}
+		return true;
+	}
+
+	private static void applyWeightedNudge(
+		RagdollParticle p,
+		double weight,
+		double pushX,
+		double pushZ,
+		double subVx,
+		double subVz,
+		double nx,
+		double nz
+	) {
+		p.x += weight * pushX;
+		p.z += weight * pushZ;
+		p.prevX += weight * pushX * 0.55;
+		p.prevZ += weight * pushZ * 0.55;
+
+		double approachSpeed = subVx * nx + subVz * nz;
+		if (approachSpeed > 0.0) {
+			double targetVx = subVx * 0.85 + nx * approachSpeed * 0.35;
+			double targetVz = subVz * 0.85 + nz * approachSpeed * 0.35;
+			double liftVy = Math.min(0.012, approachSpeed * 0.22);
+
+			double curVx = p.x - p.prevX;
+			double curVz = p.z - p.prevZ;
+			double curVy = p.y - p.prevY;
+			double blend = 0.45 * weight;
+
+			p.prevX = p.x - (curVx + (targetVx - curVx) * blend);
+			p.prevZ = p.z - (curVz + (targetVz - curVz) * blend);
+			if (curVy < liftVy * weight) {
+				p.prevY = p.y - liftVy * weight;
+			}
 		}
 	}
 
