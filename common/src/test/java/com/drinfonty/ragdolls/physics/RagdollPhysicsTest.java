@@ -556,5 +556,204 @@ class RagdollPhysicsTest {
 		}
 		assertTrue(skeleton.isSettled(), "Expected ragdoll to re-settle after entity walks away");
 	}
+
+	@Test
+	void testBreakingWallBlockSupportingProppedLegWakesAndDropsLeg() {
+		// Ragdoll falls backward (-Z) next to a wall at Z >= -0.05 so its torso lands on the floor (y = 0)
+		// while its legs are propped steeply upward against the wall.
+		RagdollWorld floorAndWallWorld = new RagdollWorld() {
+			@Override
+			public List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				Box floor = new Box(-100.0, -1.0, -100.0, 100.0, 0.0, 100.0);
+				Box wall = new Box(-10.0, 0.0, -0.05, 10.0, 1.0, 1.0);
+				boolean hitFloor = floor.intersects(minX, minY, minZ, maxX, maxY, maxZ);
+				boolean hitWall = wall.intersects(minX, minY, minZ, maxX, maxY, maxZ);
+				if (hitFloor && hitWall) {
+					return List.of(floor, wall);
+				} else if (hitFloor) {
+					return List.of(floor);
+				} else if (hitWall) {
+					return List.of(wall);
+				}
+				return List.of();
+			}
+
+			@Override
+			public boolean isWater(double x, double y, double z) {
+				return false;
+			}
+		};
+
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.2, -0.25,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.05, -0.22
+		);
+
+		// Propped legs against the wall: push feet up against the wall face (z = -0.05) and let the skeleton settle
+		skeleton.getParticle(RagdollSkeleton.LEFT_FOOT).y = 0.65;
+		skeleton.getParticle(RagdollSkeleton.LEFT_FOOT).prevY = 0.65;
+		skeleton.getParticle(RagdollSkeleton.LEFT_FOOT).z = -0.10;
+		skeleton.getParticle(RagdollSkeleton.LEFT_FOOT).prevZ = -0.10;
+		skeleton.getParticle(RagdollSkeleton.RIGHT_FOOT).y = 0.65;
+		skeleton.getParticle(RagdollSkeleton.RIGHT_FOOT).prevY = 0.65;
+		skeleton.getParticle(RagdollSkeleton.RIGHT_FOOT).z = -0.10;
+		skeleton.getParticle(RagdollSkeleton.RIGHT_FOOT).prevZ = -0.10;
+
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(floorAndWallWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.isSettled(), "Expected ragdoll next to wall to settle");
+
+		// Even if a foot was held elevated by a wall block right before the wall block is broken,
+		// breaking the wall block must wake the ragdoll AND allow the elevated leg to swing all the way down to the floor.
+		RagdollParticle leftFoot = skeleton.getParticle(RagdollSkeleton.LEFT_FOOT);
+		leftFoot.y = 0.62;
+		leftFoot.prevY = 0.62;
+		leftFoot.renderPrevY = 0.62;
+
+		// Break the wall block (switch to FLAT_FLOOR_WORLD)
+		skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		assertFalse(skeleton.isSettled(), "Expected ragdoll to wake up immediately when adjacent wall block is broken");
+
+		for (int tick = 0; tick < 25; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+
+		assertTrue(
+			leftFoot.y < 0.20,
+			"Expected propped leg to swing down to the floor after wall block was broken, but foot remained at y=" + leftFoot.y
+		);
+	}
+
+	@Test
+	void testCornerCollisionDoesNotEjectRagdoll() {
+		// World with a flat floor at y <= 0 and a sharp 0.5-high ledge/corner along x >= 0.0, z in [-10, 10]
+		RagdollWorld cornerWorld = new RagdollWorld() {
+			@Override
+			public List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				java.util.ArrayList<Box> boxes = new java.util.ArrayList<>();
+				if (minY <= 0.0 && maxY >= -1.0) {
+					boxes.add(new Box(-100.0, -1.0, -100.0, 100.0, 0.0, 100.0));
+				}
+				if (maxX >= 0.0 && minX <= 10.0 && maxY >= 0.0 && minY <= 0.5) {
+					boxes.add(new Box(0.0, 0.0, -10.0, 10.0, 0.5, 10.0));
+				}
+				return boxes;
+			}
+
+			@Override
+			public boolean isWater(double x, double y, double z) {
+				return false;
+			}
+		};
+
+		// Spawn ragdoll right over the sharp corner edge (x = -0.05, y = 0.45) so one shoulder/hip
+		// clips directly into the corner (x = 0.0, y = 0.5) while the rest of the torso hangs over x < 0.0
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			-0.05, 0.45, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.02, -0.05, 0.0,
+			0.02, 0.0, 0.0
+		);
+
+		double maxDistanceFromCorner = 0.0;
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(cornerWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+			double dist = Math.hypot(skeleton.getRootX(), skeleton.getRootZ());
+			if (dist > maxDistanceFromCorner) {
+				maxDistanceFromCorner = dist;
+			}
+		}
+
+		assertTrue(
+			maxDistanceFromCorner < 0.65,
+			"Expected ragdoll touching a sharp block corner not to be ejected 1-2 blocks away, maxDist=" + maxDistanceFromCorner
+		);
+	}
+
+	@Test
+	void testGrabAndMoveRagdollPullsAndReleasesSkeleton() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.2, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.10, 0.05, 0.05
+		);
+
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to settle on the floor first");
+
+		// Raycast straight down onto the ragdoll's head
+		RagdollParticle head = skeleton.getParticle(RagdollSkeleton.HEAD_TOP);
+		RagdollSkeleton.RaycastHit hit = skeleton.raycastParticle(
+			head.x, head.y + 2.0, head.z,
+			0.0, -1.0, 0.0,
+			4.0
+		);
+		assertNotNull(hit, "Expected raycast aimed at head to hit the ragdoll");
+
+		// Grab the hit particle and lift it to (1.5, 2.0, -1.0)
+		skeleton.setGrabTarget(hit.particleIndex(), 1.5, 2.0, -1.0);
+		assertFalse(skeleton.isSettled(), "Expected grabbing a settled ragdoll to wake it immediately");
+		assertTrue(skeleton.isGrabbed(), "Expected skeleton to report isGrabbed() == true");
+
+		for (int tick = 0; tick < 15; tick++) {
+			skeleton.setGrabTarget(hit.particleIndex(), 1.5, 2.0, -1.0);
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+
+		RagdollParticle grabbed = skeleton.getParticle(hit.particleIndex());
+		assertTrue(grabbed.y > 1.5, "Expected grabbed particle to be lifted up toward y=2.0, got y=" + grabbed.y);
+		assertTrue(skeleton.getRootX() > 0.5, "Expected entire skeleton to follow grab target toward x=1.5, got rootX=" + skeleton.getRootX());
+		assertFalse(skeleton.isSettled(), "Expected ragdoll not to settle while actively grabbed in midair");
+
+		// Release the grab and let the ragdoll fall back to the floor and settle
+		skeleton.clearGrab();
+		assertFalse(skeleton.isGrabbed(), "Expected skeleton to report isGrabbed() == false after clearGrab()");
+
+		for (int tick = 0; tick < 80; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(skeleton.getRootY() < 0.6, "Expected released ragdoll to fall back to the floor, got rootY=" + skeleton.getRootY());
+		assertTrue(skeleton.isSettled(), "Expected released ragdoll to settle on the floor");
+
+		// Now grab by the arm (LEFT_HAND) and lift high into the air (y = 2.2)
+		for (int tick = 0; tick < 25; tick++) {
+			skeleton.setGrabTarget(RagdollSkeleton.LEFT_HAND, 0.0, 2.2, 0.0);
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		RagdollParticle leftHand = skeleton.getParticle(RagdollSkeleton.LEFT_HAND);
+		RagdollParticle neck = skeleton.getParticle(RagdollSkeleton.NECK);
+		assertTrue(leftHand.y > 1.9, "Expected grabbed left hand to reach near y=2.2, got y=" + leftHand.y);
+		assertTrue(neck.y > 1.4, "Expected grabbing by arm to lift upper torso (neck) high off the ground, got neck.y=" + neck.y);
+		assertTrue(skeleton.getRootY() > 0.85, "Expected grabbing by arm to lift pelvis high off the ground, got rootY=" + skeleton.getRootY());
+
+		// Hold stationary for 30 more ticks and verify the ragdoll does not spin around
+		for (int tick = 0; tick < 30; tick++) {
+			skeleton.setGrabTarget(RagdollSkeleton.LEFT_HAND, 0.0, 2.2, 0.0);
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		RagdollParticle rightShoulder = skeleton.getParticle(RagdollSkeleton.RIGHT_SHOULDER);
+		double rsBeforeX = rightShoulder.x;
+		double rsBeforeZ = rightShoulder.z;
+		skeleton.setGrabTarget(RagdollSkeleton.LEFT_HAND, 0.0, 2.2, 0.0);
+		skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		double spinSpeed = Math.hypot(rightShoulder.x - rsBeforeX, rightShoulder.z - rsBeforeZ);
+		assertTrue(spinSpeed < 0.03, "Expected held ragdoll not to spin continuously, got horizontal shoulder speed=" + spinSpeed);
+
+		// Release the grab in midair and verify the first tick of freefall is natural gravity, not a fast downward thrust
+		double pelvisYBeforeDrop = skeleton.getRootY();
+		skeleton.clearGrab();
+		skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		double firstTickDrop = pelvisYBeforeDrop - skeleton.getRootY();
+		assertTrue(firstTickDrop < 0.12, "Expected dropped ragdoll not to be thrusted downward faster than gravity, got firstTickDrop=" + firstTickDrop);
+	}
 }
 

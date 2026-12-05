@@ -16,7 +16,7 @@ public class RagdollsConfig {
 	public String jointStiffness = "Natural"; // Loose, Natural, Stiff
 	public boolean waterBuoyancy = true;
 	public boolean renderArmorAndItems = true;
-	public boolean deathSmokeParticles = false;
+	public boolean disappearSmokeParticles = true;
 	public boolean groundDustParticles = true;
 	public boolean collisionSounds = true;
 	public int ragdollLifetimeSeconds = 15; // Range: 1 to 60 seconds
@@ -88,7 +88,7 @@ public class RagdollsConfig {
 		this.jointStiffness = "Natural";
 		this.waterBuoyancy = true;
 		this.renderArmorAndItems = true;
-		this.deathSmokeParticles = false;
+		this.disappearSmokeParticles = true;
 		this.groundDustParticles = true;
 		this.collisionSounds = true;
 		this.ragdollLifetimeSeconds = 15;

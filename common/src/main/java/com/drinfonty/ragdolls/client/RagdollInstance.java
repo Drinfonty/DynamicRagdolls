@@ -6,6 +6,7 @@ import com.drinfonty.ragdolls.physics.RagdollPose;
 import com.drinfonty.ragdolls.physics.RagdollSkeleton;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.entity.state.EndermanRenderState;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.client.renderer.entity.state.IllagerRenderState;
 import net.minecraft.core.BlockPos;
@@ -27,7 +28,7 @@ public final class RagdollInstance {
 	private final ItemStack savedLegsEquipment;
 	private final ItemStack savedFeetEquipment;
 	private final long createdAtMs;
-	private final long expiresAtMs;
+	private long expiresAtMs;
 
 	public RagdollInstance(
 		int entityId,
@@ -46,9 +47,10 @@ public final class RagdollInstance {
 		this.createdAtMs = createdAtMs;
 		this.expiresAtMs = expiresAtMs;
 
-		// Sanitize renderState so vanilla death tilt, nametags, and crouch offsets do not interfere
+		// Sanitize renderState so vanilla death tilt, nametags, fire, and crouch offsets do not interfere
 		this.renderState.deathTime = 0.0f;
 		this.renderState.hasRedOverlay = false;
+		this.renderState.displayFireAnimation = false;
 		this.renderState.isAutoSpinAttack = false;
 		this.renderState.isUpsideDown = false;
 		this.renderState.isCrouching = false;
@@ -74,6 +76,10 @@ public final class RagdollInstance {
 			illagerState.isRiding = false;
 			illagerState.armPose = AbstractIllager.IllagerArmPose.NEUTRAL;
 		}
+		if (this.renderState instanceof EndermanRenderState endermanState) {
+			endermanState.isCreepy = false;
+			endermanState.carriedBlock.clear();
+		}
 	}
 
 	public int getEntityId() {
@@ -92,6 +98,12 @@ public final class RagdollInstance {
 		return nowMs >= this.expiresAtMs;
 	}
 
+	public void keepAlive(long minExpiresAtMs) {
+		if (this.expiresAtMs < minExpiresAtMs) {
+			this.expiresAtMs = minExpiresAtMs;
+		}
+	}
+
 	public HumanoidRenderState prepareRenderState(ClientLevel level, float partialTick) {
 		RagdollPose pose = this.skeleton.computePose(partialTick);
 		this.renderState.x = pose.rootX();
@@ -99,6 +111,10 @@ public final class RagdollInstance {
 		this.renderState.z = pose.rootZ();
 		this.renderState.deathTime = 0.0f;
 		this.renderState.hasRedOverlay = false;
+		this.renderState.displayFireAnimation = false;
+		if (this.renderState instanceof EndermanRenderState endermanState) {
+			endermanState.isCreepy = false;
+		}
 
 		BlockPos lightPos = BlockPos.containing(pose.rootX(), pose.rootY() + 0.25, pose.rootZ());
 		if (level != null && level.hasChunkAt(lightPos)) {

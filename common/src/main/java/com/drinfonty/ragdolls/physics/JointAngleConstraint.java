@@ -97,11 +97,11 @@ public final class JointAngleConstraint {
 				clampedZ = refZ;
 			}
 
-			double targetX = pivot.x + clampedX * this.limbLength;
-			double targetY = pivot.y + clampedY * this.limbLength;
-			double targetZ = pivot.z + clampedZ * this.limbLength;
+			double targetX = pivot.x + clampedX * dist;
+			double targetY = pivot.y + clampedY * dist;
+			double targetZ = pivot.z + clampedZ * dist;
 
-			// Apply soft inelastic projection to the limb tip without kicking the torso socket
+			// Apply soft inelastic angular projection to the limb tip without kicking the torso socket
 			double corrX = (targetX - tip.x) * 0.55;
 			double corrY = (targetY - tip.y) * 0.55;
 			double corrZ = (targetZ - tip.z) * 0.55;

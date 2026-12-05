@@ -29,7 +29,7 @@ public class LivingEntityMixin {
 		}
 		if (status == 3) {
 			ClientRagdollManager.get().onEntityDeath(self, self.getLastDamageSource());
-		} else if (status == 60 && !RagdollsConfig.get().deathSmokeParticles) {
+		} else if (status == 60) {
 			if (ClientRagdollManager.get().hasActiveRagdollForEntity(self.getId())) {
 				ci.cancel();
 			}

@@ -78,11 +78,11 @@ public class RagdollsConfigScreen extends Screen {
 			}
 		).bounds(leftX, startY + 48, colWidth, buttonHeight).build());
 
-		// Row 2 Right: Toggle Death Smoke
+		// Row 2 Right: Toggle Disappear Smoke
 		this.addRenderableWidget(Button.builder(
 			getSmokeMessage(config),
 			btn -> {
-				config.deathSmokeParticles = !config.deathSmokeParticles;
+				config.disappearSmokeParticles = !config.disappearSmokeParticles;
 				btn.setMessage(getSmokeMessage(config));
 			}
 		).bounds(rightX, startY + 48, colWidth, buttonHeight).build());
@@ -223,7 +223,7 @@ public class RagdollsConfigScreen extends Screen {
 	}
 
 	private static Component getSmokeMessage(RagdollsConfig config) {
-		return Component.literal("Death Smoke: " + (config.deathSmokeParticles ? "ON" : "OFF"));
+		return Component.literal("Death Smoke: " + (config.disappearSmokeParticles ? "ON" : "OFF"));
 	}
 
 	private static Component getDustMessage(RagdollsConfig config) {

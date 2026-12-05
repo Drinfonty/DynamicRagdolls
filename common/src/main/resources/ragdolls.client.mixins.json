@@ -9,8 +9,10 @@
 		"LevelRendererMixin",
 		"LivingEntityMixin",
 		"LivingEntityRendererMixin",
+		"MinecraftClientGrabMixin",
 		"MinecraftClientSmokeTestMixin",
 		"ModelFeatureRendererMixin",
+		"OptionsMixin",
 		"PlayerSpawnSmokeTestMixin"
 	],
 	"injectors": {

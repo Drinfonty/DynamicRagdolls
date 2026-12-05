@@ -38,7 +38,16 @@ public final class RagdollSkeleton {
 
 	private int settledTicks = 0;
 	private boolean settled = false;
+	private List<RagdollWorld.Box> settledWorldBoxes = List.of();
 	private int soundCooldown = 0;
+
+	private int grabbedParticleIndex = -1;
+	private double grabTargetX = 0.0;
+	private double grabTargetY = 0.0;
+	private double grabTargetZ = 0.0;
+
+	public record RaycastHit(int particleIndex, double distance) {
+	}
 
 	public RagdollSkeleton(
 		double originX,
@@ -83,20 +92,20 @@ public final class RagdollSkeleton {
 		this.particles[LEFT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 2.0 * u, 1.8 * u, 0.3 * u, 1.8 * u, 0.8);
 		this.particles[RIGHT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -2.0 * u, 1.8 * u, -0.3 * u, 1.8 * u, 0.8);
 
-		// 1. Rigid torso truss distance constraints (all pairs of torso cage nodes)
+		// 1. Primary limb bone distance constraints (solved first so limb tension flows into torso sockets)
+		double headLength = addRestDistance(NECK, HEAD_TOP, 1.0);
+		double leftArmLength = addRestDistance(LEFT_SHOULDER, LEFT_HAND, 1.0);
+		double rightArmLength = addRestDistance(RIGHT_SHOULDER, RIGHT_HAND, 1.0);
+		double leftLegLength = addRestDistance(LEFT_HIP, LEFT_FOOT, 1.0);
+		double rightLegLength = addRestDistance(RIGHT_HIP, RIGHT_FOOT, 1.0);
+
+		// 2. Rigid torso truss distance constraints (all pairs of torso cage nodes)
 		int[] torsoNodes = {NECK, PELVIS, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP, CHEST_FRONT};
 		for (int i = 0; i < torsoNodes.length; i++) {
 			for (int j = i + 1; j < torsoNodes.length; j++) {
 				addRestDistance(torsoNodes[i], torsoNodes[j], 1.0);
 			}
 		}
-
-		// 2. Primary limb bone distance constraints
-		double headLength = addRestDistance(NECK, HEAD_TOP, 1.0);
-		double leftArmLength = addRestDistance(LEFT_SHOULDER, LEFT_HAND, 1.0);
-		double rightArmLength = addRestDistance(RIGHT_SHOULDER, RIGHT_HAND, 1.0);
-		double leftLegLength = addRestDistance(LEFT_HIP, LEFT_FOOT, 1.0);
-		double rightLegLength = addRestDistance(RIGHT_HIP, RIGHT_FOOT, 1.0);
 
 		// 3. Anatomical joint angle cone constraints in torso frame (eX = Left, eY = Down, eZ = Back):
 		// - Head points UP (-eY), allowed cone ~40 deg so head cube never dips into shoulders/torso
@@ -213,6 +222,123 @@ public final class RagdollSkeleton {
 		);
 	}
 
+	public void setGrabTarget(int particleIndex, double targetX, double targetY, double targetZ) {
+		if (particleIndex < 0 || particleIndex >= PARTICLE_COUNT || particleIndex == CHEST_FRONT) {
+			this.grabbedParticleIndex = -1;
+			return;
+		}
+		this.grabbedParticleIndex = particleIndex;
+		this.grabTargetX = targetX;
+		this.grabTargetY = targetY;
+		this.grabTargetZ = targetZ;
+		this.settled = false;
+		this.settledTicks = 0;
+	}
+
+	public void clearGrab() {
+		this.grabbedParticleIndex = -1;
+	}
+
+	public boolean isGrabbed() {
+		return this.grabbedParticleIndex >= 0 && this.grabbedParticleIndex < PARTICLE_COUNT;
+	}
+
+	public int getGrabbedParticleIndex() {
+		return this.grabbedParticleIndex;
+	}
+
+	/**
+	 * Raycasts against all skeleton particles and limb midpoints, returning the closest hit along the ray
+	 * within {@code maxDistance}, or {@code null} if the ray misses the skeleton.
+	 */
+	public RaycastHit raycastParticle(
+		double originX,
+		double originY,
+		double originZ,
+		double dirX,
+		double dirY,
+		double dirZ,
+		double maxDistance
+	) {
+		int bestParticle = -1;
+		double bestDistance = maxDistance;
+		double bestScore = Double.POSITIVE_INFINITY;
+
+		for (int i = 0; i < PARTICLE_COUNT; i++) {
+			if (i == CHEST_FRONT) {
+				continue;
+			}
+			RagdollParticle p = this.particles[i];
+			double pickRadius = p.radius + 0.22;
+			RaycastHit candidate = testSphereRay(originX, originY, originZ, dirX, dirY, dirZ, maxDistance, p.x, p.y, p.z, pickRadius, i);
+			if (candidate != null) {
+				double score = candidate.distance();
+				if (score < bestScore) {
+					bestScore = score;
+					bestDistance = candidate.distance();
+					bestParticle = candidate.particleIndex();
+				}
+			}
+		}
+
+		int[][] bonePairs = {
+			{NECK, HEAD_TOP},
+			{NECK, PELVIS},
+			{LEFT_SHOULDER, LEFT_HAND},
+			{RIGHT_SHOULDER, RIGHT_HAND},
+			{LEFT_HIP, LEFT_FOOT},
+			{RIGHT_HIP, RIGHT_FOOT}
+		};
+		for (int[] pair : bonePairs) {
+			RagdollParticle a = this.particles[pair[0]];
+			RagdollParticle b = this.particles[pair[1]];
+			double mx = 0.5 * (a.x + b.x);
+			double my = 0.5 * (a.y + b.y);
+			double mz = 0.5 * (a.z + b.z);
+			double pickRadius = 0.5 * (a.radius + b.radius) + 0.22;
+			RaycastHit candidate = testSphereRay(originX, originY, originZ, dirX, dirY, dirZ, maxDistance, mx, my, mz, pickRadius, pair[1]);
+			if (candidate != null && candidate.distance() < bestScore) {
+				bestScore = candidate.distance();
+				bestDistance = candidate.distance();
+				bestParticle = candidate.particleIndex();
+			}
+		}
+
+		return bestParticle >= 0 ? new RaycastHit(bestParticle, bestDistance) : null;
+	}
+
+	private static RaycastHit testSphereRay(
+		double ox,
+		double oy,
+		double oz,
+		double dx,
+		double dy,
+		double dz,
+		double maxDist,
+		double cx,
+		double cy,
+		double cz,
+		double radius,
+		int particleIndex
+	) {
+		double vx = cx - ox;
+		double vy = cy - oy;
+		double vz = cz - oz;
+		double t = vx * dx + vy * dy + vz * dz;
+		if (t < 0.0 || t > maxDist + radius) {
+			return null;
+		}
+		double tc = Math.max(0.0, Math.min(maxDist, t));
+		double qx = ox + dx * tc - cx;
+		double qy = oy + dy * tc - cy;
+		double qz = oz + dz * tc - cz;
+		double distSq = qx * qx + qy * qy + qz * qz;
+		if (distSq > radius * radius) {
+			return null;
+		}
+		return new RaycastHit(particleIndex, tc);
+	}
+
 	/**
 	 * Advances the ragdoll physics simulation by one client tick (20 Hz), excluding {@code excludeEntityId}
 	 * from entity nudging queries.
@@ -246,15 +372,25 @@ public final class RagdollSkeleton {
 			if (p.y > maxY) maxY = p.y;
 			if (p.z > maxZ) maxZ = p.z;
 		}
+		if (isGrabbed()) {
+			if (this.grabTargetX < minX) minX = this.grabTargetX;
+			if (this.grabTargetY < minY) minY = this.grabTargetY;
+			if (this.grabTargetZ < minZ) minZ = this.grabTargetZ;
+			if (this.grabTargetX > maxX) maxX = this.grabTargetX;
+			if (this.grabTargetY > maxY) maxY = this.grabTargetY;
+			if (this.grabTargetZ > maxZ) maxZ = this.grabTargetZ;
+		}
 
-		List<RagdollWorld.EntityCollider> entityColliders = world.getEntityColliders(
-			minX - 0.5, minY - 0.5, minZ - 0.5,
-			maxX + 0.5, maxY + 0.5, maxZ + 0.5,
-			excludeEntityId
-		);
+		List<RagdollWorld.EntityCollider> entityColliders = isGrabbed()
+			? List.of()
+			: world.getEntityColliders(
+				minX - 0.5, minY - 0.5, minZ - 0.5,
+				maxX + 0.5, maxY + 0.5, maxZ + 0.5,
+				excludeEntityId
+			);
 
 		if (this.settled) {
-			if (hasEntityContact(entityColliders) || !isStillSupported(world)) {
+			if (isGrabbed() || hasEntityContact(entityColliders) || !isStillSupported(world)) {
 				this.settled = false;
 				this.settledTicks = 0;
 			} else {
@@ -272,6 +408,7 @@ public final class RagdollSkeleton {
 		double subBuoyancy = WATER_BUOYANCY_PER_TICK * dtRatio * dtRatio;
 		double subAirDamping = Math.pow(AIR_DAMPING, dtRatio);
 		double subWaterDamping = Math.pow(WATER_DAMPING, dtRatio);
+		double subGrabDamping = Math.pow(0.70, dtRatio);
 
 		double[] torsoEx = new double[3];
 		double[] torsoEy = new double[3];
@@ -279,16 +416,20 @@ public final class RagdollSkeleton {
 
 		boolean nudgedByEntity = false;
 		int iterations = Math.max(2, solverIterations);
+		int activeTorsoNode = getActiveTorsoNode(this.grabbedParticleIndex);
 		for (int sub = 0; sub < SUBSTEPS; sub++) {
 			for (RagdollParticle p : this.particles) {
 				boolean inWater = waterBuoyancy && world.isWater(p.x, p.y, p.z);
-				double damping = inWater ? subWaterDamping : subAirDamping;
+				double damping = inWater ? subWaterDamping : (isGrabbed() ? subGrabDamping : subAirDamping);
 				if (p.onGround && !inWater) {
 					damping *= Math.max(0.65, 1.0 - groundFriction * 0.35);
 				}
 				double vx = (p.x - p.prevX) * damping;
 				double vy = (p.y - p.prevY) * damping;
 				double vz = (p.z - p.prevZ) * damping;
+				if (isGrabbed() && vy < -subGravity * 2.5) {
+					vy = -subGravity * 2.5;
+				}
 
 				p.prevX = p.x;
 				p.prevY = p.y;
@@ -301,34 +442,48 @@ public final class RagdollSkeleton {
 				p.onGround = false;
 			}
 
+			if (isGrabbed()) {
+				applyGrabPull(false);
+			}
+
 			if (!entityColliders.isEmpty()) {
 				nudgedByEntity |= solveEntityNudges(entityColliders);
 			}
 
 			for (int iter = 0; iter < iterations; iter++) {
-				for (DistanceConstraint dc : this.distanceConstraints) {
-					dc.solve(this.particles);
+				boolean positionOnly = iter > 0;
+				if (positionOnly && isGrabbed()) {
+					applyGrabPull(true);
 				}
 
-				enforceTorsoRigidity(torsoEx, torsoEy, torsoEz);
+				for (DistanceConstraint dc : this.distanceConstraints) {
+					dc.solve(this.particles, positionOnly, this.grabbedParticleIndex, activeTorsoNode);
+				}
+
+				enforceTorsoRigidity(torsoEx, torsoEy, torsoEz, positionOnly);
 
 				for (JointAngleConstraint jc : this.jointConstraints) {
+					if (isGrabbed() && jc.tipIndex == this.grabbedParticleIndex) {
+						continue;
+					}
 					jc.solve(this.particles, torsoEx, torsoEy, torsoEz, jointConeScale);
 				}
 
-				solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz);
+				solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz, positionOnly);
 				solveLimbCapsuleCollisions();
 
 				boolean spawnDust = groundDustParticles && iter == 0;
 				boolean canPlaySound = collisionSounds && this.soundCooldown == 0 && iter == 0;
+				float effectiveBounciness = iter == 0 ? bounciness : 0.0f;
 				for (int i = 0; i < PARTICLE_COUNT; i++) {
 					if (i == CHEST_FRONT) {
 						continue;
 					}
 					boolean played = resolveParticleCollision(
+						i,
 						this.particles[i],
 						worldBoxes,
-						bounciness,
+						effectiveBounciness,
 						groundFriction,
 						world,
 						spawnDust,
@@ -351,16 +506,16 @@ public final class RagdollSkeleton {
 
 		// Final polish pass to guarantee exact bone lengths and zero self-penetration after world collision
 		for (DistanceConstraint dc : this.distanceConstraints) {
-			dc.solve(this.particles);
+			dc.solve(this.particles, true, this.grabbedParticleIndex, activeTorsoNode);
 		}
-		enforceTorsoRigidity(torsoEx, torsoEy, torsoEz);
+		enforceTorsoRigidity(torsoEx, torsoEy, torsoEz, true);
 		for (int i = 0; i < PARTICLE_COUNT; i++) {
 			if (i == CHEST_FRONT) {
 				continue;
 			}
-			resolveParticleCollision(this.particles[i], worldBoxes, bounciness, groundFriction, world, false, false);
+			resolveParticleCollision(i, this.particles[i], worldBoxes, 0.0f, groundFriction, world, false, false);
 		}
-		solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz);
+		solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz, true);
 		solveLimbCapsuleCollisions();
 
 		double maxSpeedSq = 0.0;
@@ -382,10 +537,11 @@ public final class RagdollSkeleton {
 			}
 		}
 
-		if (!nudgedByEntity && groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
+		if (!isGrabbed() && !nudgedByEntity && groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
 			this.settledTicks++;
 			if (this.settledTicks >= SETTLE_TICKS_REQUIRED) {
 				this.settled = true;
+				this.settledWorldBoxes = queryNeighborhoodBoxes(world);
 				for (RagdollParticle p : this.particles) {
 					p.snapshotRenderPosition();
 					p.prevX = p.x;
@@ -396,6 +552,58 @@ public final class RagdollSkeleton {
 		} else {
 			this.settledTicks = 0;
 		}
+	}
+
+	private void applyGrabPull(boolean positionOnly) {
+		RagdollParticle gp = this.particles[this.grabbedParticleIndex];
+		double alpha = positionOnly ? 0.35 : 0.45;
+		double maxStep = positionOnly ? 0.12 : 0.22;
+		double pullX = (this.grabTargetX - gp.x) * alpha;
+		double pullY = (this.grabTargetY - gp.y) * alpha;
+		double pullZ = (this.grabTargetZ - gp.z) * alpha;
+		double pullDistSq = pullX * pullX + pullY * pullY + pullZ * pullZ;
+		if (pullDistSq > maxStep * maxStep) {
+			double scale = maxStep / Math.sqrt(pullDistSq);
+			pullX *= scale;
+			pullY *= scale;
+			pullZ *= scale;
+		}
+		if (!positionOnly && pullY < 0.0) {
+			// When lowering a held ragdoll, co-translate the skeleton downward positionally
+			// so bone compression never thrusts the ragdoll downward faster than gravity.
+			for (int i = 0; i < PARTICLE_COUNT; i++) {
+				if (i == this.grabbedParticleIndex) {
+					continue;
+				}
+				RagdollParticle p = this.particles[i];
+				p.y += pullY;
+				p.prevY += pullY;
+			}
+		}
+		gp.x += pullX;
+		gp.y += pullY;
+		gp.z += pullZ;
+		if (positionOnly) {
+			gp.prevX += pullX;
+			gp.prevY += pullY;
+			gp.prevZ += pullZ;
+		} else {
+			gp.prevX += pullX * 0.75;
+			gp.prevY += (pullY < 0.0) ? pullY : pullY * 0.75;
+			gp.prevZ += pullZ * 0.75;
+		}
+	}
+
+	private static int getActiveTorsoNode(int grabbedIndex) {
+		return switch (grabbedIndex) {
+			case NECK, HEAD_TOP -> NECK;
+			case PELVIS -> PELVIS;
+			case LEFT_SHOULDER, LEFT_HAND -> LEFT_SHOULDER;
+			case RIGHT_SHOULDER, RIGHT_HAND -> RIGHT_SHOULDER;
+			case LEFT_HIP, LEFT_FOOT -> LEFT_HIP;
+			case RIGHT_HIP, RIGHT_FOOT -> RIGHT_HIP;
+			default -> -1;
+		};
 	}
 
 	private boolean hasEntityContact(List<RagdollWorld.EntityCollider> entityColliders) {
@@ -567,11 +775,14 @@ public final class RagdollSkeleton {
 	}
 
 	/**
-	 * Checks whether all particles that were resting on the ground (`p.onGround == true`) when the
-	 * skeleton settled still have supporting world collision geometry directly underneath them.
-	 * If a block beneath a foot, hand, head, or torso is broken, this returns {@code false} and wakes the ragdoll.
+	 * Checks whether all world collision boxes in the ragdoll's 3D contact neighborhood (floors, walls, ledges)
+	 * and underneath grounded particles remain intact. If any supporting floor or wall block is broken,
+	 * this returns {@code false} and wakes the ragdoll.
 	 */
 	private boolean isStillSupported(RagdollWorld world) {
+		if (this.settledWorldBoxes.isEmpty() || !this.settledWorldBoxes.equals(queryNeighborhoodBoxes(world))) {
+			return false;
+		}
 		int checkedCount = 0;
 		for (int i = 0; i < PARTICLE_COUNT; i++) {
 			if (i == CHEST_FRONT) {
@@ -592,6 +803,25 @@ public final class RagdollSkeleton {
 			}
 		}
 		return checkedCount >= 2;
+	}
+
+	private List<RagdollWorld.Box> queryNeighborhoodBoxes(RagdollWorld world) {
+		double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+		double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+		for (int i = 0; i < PARTICLE_COUNT; i++) {
+			if (i == CHEST_FRONT) {
+				continue;
+			}
+			RagdollParticle p = this.particles[i];
+			double r = p.radius + 0.25;
+			if (p.x - r < minX) minX = p.x - r;
+			if (p.y - r < minY) minY = p.y - r;
+			if (p.z - r < minZ) minZ = p.z - r;
+			if (p.x + r > maxX) maxX = p.x + r;
+			if (p.y + r > maxY) maxY = p.y + r;
+			if (p.z + r > maxZ) maxZ = p.z + r;
+		}
+		return world.getCollisionBoxes(minX, minY, minZ, maxX, maxY, maxZ);
 	}
 
 	private void dampRelativeLimbVelocity(int pivotIdx, int tipIdx, double retention) {
@@ -618,7 +848,7 @@ public final class RagdollSkeleton {
 	 * and shape-matches the 7 torso particles to their exact anatomical rest offsets so the
 	 * torso never buckles or collapses its shoulder/hip sockets into the chest.
 	 */
-	private void enforceTorsoRigidity(double[] eX, double[] eY, double[] eZ) {
+	private void enforceTorsoRigidity(double[] eX, double[] eY, double[] eZ, boolean positionOnly) {
 		RagdollParticle neck = this.particles[NECK];
 		RagdollParticle pelvis = this.particles[PELVIS];
 		RagdollParticle leftShoulder = this.particles[LEFT_SHOULDER];
@@ -649,7 +879,7 @@ public final class RagdollSkeleton {
 		RagdollTransform.cross(eX, eY, eZ);
 		RagdollTransform.normalize(eZ);
 
-		// 4. Compute torso center anchored strongly to the heavy spine core (NECK + PELVIS)
+		// 4. Compute torso center from spine, shoulders, and hips
 		double spineMidX = 0.5 * (neck.x + pelvis.x);
 		double spineMidY = 0.5 * (neck.y + pelvis.y);
 		double spineMidZ = 0.5 * (neck.z + pelvis.z);
@@ -662,38 +892,126 @@ public final class RagdollSkeleton {
 		double hipMidY = 0.5 * (leftHip.y + rightHip.y) - 6.0 * u * eY[1];
 		double hipMidZ = 0.5 * (leftHip.z + rightHip.z) - 6.0 * u * eY[2];
 
-		double midX = 0.70 * spineMidX + 0.15 * shoulderMidX + 0.15 * hipMidX;
-		double midY = 0.70 * spineMidY + 0.15 * shoulderMidY + 0.15 * hipMidY;
-		double midZ = 0.70 * spineMidZ + 0.15 * shoulderMidZ + 0.15 * hipMidZ;
+		double midX = 0.50 * spineMidX + 0.25 * shoulderMidX + 0.25 * hipMidX;
+		double midY = 0.50 * spineMidY + 0.25 * shoulderMidY + 0.25 * hipMidY;
+		double midZ = 0.50 * spineMidZ + 0.25 * shoulderMidZ + 0.25 * hipMidZ;
+
+		int activeTorsoNode = getActiveTorsoNode(this.grabbedParticleIndex);
+		if (activeTorsoNode >= 0) {
+			double anchorMidX = switch (activeTorsoNode) {
+				case NECK -> neck.x + 6.0 * u * eY[0];
+				case PELVIS -> pelvis.x - 6.0 * u * eY[0];
+				case LEFT_SHOULDER -> leftShoulder.x - 5.0 * u * eX[0] + 4.0 * u * eY[0];
+				case RIGHT_SHOULDER -> rightShoulder.x + 5.0 * u * eX[0] + 4.0 * u * eY[0];
+				case LEFT_HIP -> leftHip.x - 1.9 * u * eX[0] - 6.0 * u * eY[0];
+				case RIGHT_HIP -> rightHip.x + 1.9 * u * eX[0] - 6.0 * u * eY[0];
+				default -> midX;
+			};
+			double anchorMidY = switch (activeTorsoNode) {
+				case NECK -> neck.y + 6.0 * u * eY[1];
+				case PELVIS -> pelvis.y - 6.0 * u * eY[1];
+				case LEFT_SHOULDER -> leftShoulder.y - 5.0 * u * eX[1] + 4.0 * u * eY[1];
+				case RIGHT_SHOULDER -> rightShoulder.y + 5.0 * u * eX[1] + 4.0 * u * eY[1];
+				case LEFT_HIP -> leftHip.y - 1.9 * u * eX[1] - 6.0 * u * eY[1];
+				case RIGHT_HIP -> rightHip.y + 1.9 * u * eX[1] - 6.0 * u * eY[1];
+				default -> midY;
+			};
+			double anchorMidZ = switch (activeTorsoNode) {
+				case NECK -> neck.z + 6.0 * u * eY[2];
+				case PELVIS -> pelvis.z - 6.0 * u * eY[2];
+				case LEFT_SHOULDER -> leftShoulder.z - 5.0 * u * eX[2] + 4.0 * u * eY[2];
+				case RIGHT_SHOULDER -> rightShoulder.z + 5.0 * u * eX[2] + 4.0 * u * eY[2];
+				case LEFT_HIP -> leftHip.z - 1.9 * u * eX[2] - 6.0 * u * eY[2];
+				case RIGHT_HIP -> rightHip.z + 1.9 * u * eX[2] - 6.0 * u * eY[2];
+				default -> midZ;
+			};
+			midX = 0.45 * midX + 0.55 * anchorMidX;
+			midY = 0.45 * midY + 0.55 * anchorMidY;
+			midZ = 0.45 * midZ + 0.55 * anchorMidZ;
+		}
 
 		// 5. Shape-match all 7 torso nodes to exact rigid coordinates in (eX, eY, eZ)
-		neck.x = midX - 6.0 * u * eY[0];
-		neck.y = midY - 6.0 * u * eY[1];
-		neck.z = midZ - 6.0 * u * eY[2];
+		boolean grabbed = isGrabbed();
+		double targetNeckX = midX - 6.0 * u * eY[0];
+		double targetNeckY = midY - 6.0 * u * eY[1];
+		double targetNeckZ = midZ - 6.0 * u * eY[2];
+		setTorsoNode(neck, targetNeckX, targetNeckY, targetNeckZ, positionOnly, grabbed);
 
-		pelvis.x = midX + 6.0 * u * eY[0];
-		pelvis.y = midY + 6.0 * u * eY[1];
-		pelvis.z = midZ + 6.0 * u * eY[2];
+		setTorsoNode(
+			pelvis,
+			midX + 6.0 * u * eY[0],
+			midY + 6.0 * u * eY[1],
+			midZ + 6.0 * u * eY[2],
+			positionOnly,
+			grabbed
+		);
 
-		leftShoulder.x = neck.x + 5.0 * u * eX[0] + 2.0 * u * eY[0];
-		leftShoulder.y = neck.y + 5.0 * u * eX[1] + 2.0 * u * eY[1];
-		leftShoulder.z = neck.z + 5.0 * u * eX[2] + 2.0 * u * eY[2];
+		setTorsoNode(
+			leftShoulder,
+			targetNeckX + 5.0 * u * eX[0] + 2.0 * u * eY[0],
+			targetNeckY + 5.0 * u * eX[1] + 2.0 * u * eY[1],
+			targetNeckZ + 5.0 * u * eX[2] + 2.0 * u * eY[2],
+			positionOnly,
+			grabbed
+		);
 
-		rightShoulder.x = neck.x - 5.0 * u * eX[0] + 2.0 * u * eY[0];
-		rightShoulder.y = neck.y - 5.0 * u * eX[1] + 2.0 * u * eY[1];
-		rightShoulder.z = neck.z - 5.0 * u * eX[2] + 2.0 * u * eY[2];
+		setTorsoNode(
+			rightShoulder,
+			targetNeckX - 5.0 * u * eX[0] + 2.0 * u * eY[0],
+			targetNeckY - 5.0 * u * eX[1] + 2.0 * u * eY[1],
+			targetNeckZ - 5.0 * u * eX[2] + 2.0 * u * eY[2],
+			positionOnly,
+			grabbed
+		);
 
-		leftHip.x = neck.x + 1.9 * u * eX[0] + 12.0 * u * eY[0];
-		leftHip.y = neck.y + 1.9 * u * eX[1] + 12.0 * u * eY[1];
-		leftHip.z = neck.z + 1.9 * u * eX[2] + 12.0 * u * eY[2];
+		setTorsoNode(
+			leftHip,
+			targetNeckX + 1.9 * u * eX[0] + 12.0 * u * eY[0],
+			targetNeckY + 1.9 * u * eX[1] + 12.0 * u * eY[1],
+			targetNeckZ + 1.9 * u * eX[2] + 12.0 * u * eY[2],
+			positionOnly,
+			grabbed
+		);
 
-		rightHip.x = neck.x - 1.9 * u * eX[0] + 12.0 * u * eY[0];
-		rightHip.y = neck.y - 1.9 * u * eX[1] + 12.0 * u * eY[1];
-		rightHip.z = neck.z - 1.9 * u * eX[2] + 12.0 * u * eY[2];
+		setTorsoNode(
+			rightHip,
+			targetNeckX - 1.9 * u * eX[0] + 12.0 * u * eY[0],
+			targetNeckY - 1.9 * u * eX[1] + 12.0 * u * eY[1],
+			targetNeckZ - 1.9 * u * eX[2] + 12.0 * u * eY[2],
+			positionOnly,
+			grabbed
+		);
 
-		chestFront.x = midX - 3.5 * u * eZ[0];
-		chestFront.y = midY - 3.5 * u * eZ[1];
-		chestFront.z = midZ - 3.5 * u * eZ[2];
+		setTorsoNode(
+			chestFront,
+			midX - 3.5 * u * eZ[0],
+			midY - 3.5 * u * eZ[1],
+			midZ - 3.5 * u * eZ[2],
+			positionOnly,
+			grabbed
+		);
+	}
+
+	private static void setTorsoNode(
+		RagdollParticle node,
+		double targetX,
+		double targetY,
+		double targetZ,
+		boolean positionOnly,
+		boolean grabbed
+	) {
+		if (positionOnly) {
+			node.prevX += targetX - node.x;
+			node.prevY += targetY - node.y;
+			node.prevZ += targetZ - node.z;
+		} else if (grabbed) {
+			node.prevX += (targetX - node.x) * 0.70;
+			node.prevY += (targetY - node.y) * 0.70;
+			node.prevZ += (targetZ - node.z) * 0.70;
+		}
+		node.x = targetX;
+		node.y = targetY;
+		node.z = targetZ;
 	}
 
 	/**
@@ -701,23 +1019,26 @@ public final class RagdollSkeleton {
 	 * torso volume [-4u, +4u] x [0, 12u] x [-2u, +2u] or the head volume in torso-local space,
 	 * while allowing arms to naturally drape and rest on the chest, back, or sides.
 	 */
-	private void solveTorsoLimbCollisions(double[] eX, double[] eY, double[] eZ) {
+	private void solveTorsoLimbCollisions(double[] eX, double[] eY, double[] eZ, boolean positionOnly) {
 		double u = this.pixelUnit;
 
 		// 1. Left Arm (pivot at +5u, +2u, 0; length 10u)
-		clampLimbInTorsoSpace(LEFT_SHOULDER, LEFT_HAND, 10.0 * u, eX, eY, eZ, true, false);
+		clampLimbInTorsoSpace(LEFT_SHOULDER, LEFT_HAND, 10.0 * u, eX, eY, eZ, true, false, positionOnly);
 
 		// 2. Right Arm (pivot at -5u, +2u, 0; length 10u)
-		clampLimbInTorsoSpace(RIGHT_SHOULDER, RIGHT_HAND, 10.0 * u, eX, eY, eZ, false, false);
+		clampLimbInTorsoSpace(RIGHT_SHOULDER, RIGHT_HAND, 10.0 * u, eX, eY, eZ, false, false, positionOnly);
 
 		// 3. Left Leg (pivot at +1.9u, +12u, 0; length 10.2u)
-		clampLimbInTorsoSpace(LEFT_HIP, LEFT_FOOT, 10.2 * u, eX, eY, eZ, true, true);
+		clampLimbInTorsoSpace(LEFT_HIP, LEFT_FOOT, 10.2 * u, eX, eY, eZ, true, true, positionOnly);
 
 		// 4. Right Leg (pivot at -1.9u, +12u, 0; length 10.2u)
-		clampLimbInTorsoSpace(RIGHT_HIP, RIGHT_FOOT, 10.2 * u, eX, eY, eZ, false, true);
+		clampLimbInTorsoSpace(RIGHT_HIP, RIGHT_FOOT, 10.2 * u, eX, eY, eZ, false, true, positionOnly);
 
 		// 5. Head (pivot at 0, 0, 0; length 7u):
 		// Ensure HEAD_TOP stays above the neck/shoulder plane (y_t <= -5.2u) so the 8x8x8 head cube never dips into the chest.
+		if (isGrabbed() && this.grabbedParticleIndex == HEAD_TOP) {
+			return;
+		}
 		RagdollParticle neck = this.particles[NECK];
 		RagdollParticle head = this.particles[HEAD_TOP];
 		double hdx = head.x - neck.x;
@@ -736,14 +1057,23 @@ public final class RagdollSkeleton {
 				hx *= scale;
 				hz *= scale;
 			}
+			applyTorsoLocalPosition(neck, head, hx, hy, hz, eX, eY, eZ);
 			double len = Math.sqrt(hx * hx + hy * hy + hz * hz);
 			if (len > 1.0e-8) {
 				double s = (7.0 * u) / len;
 				hx *= s;
 				hy *= s;
 				hz *= s;
+				double newX = neck.x + hx * eX[0] + hy * eY[0] + hz * eZ[0];
+				double newY = neck.y + hx * eX[1] + hy * eY[1] + hz * eZ[1];
+				double newZ = neck.z + hx * eX[2] + hy * eY[2] + hz * eZ[2];
+				head.prevX += newX - head.x;
+				head.prevY += newY - head.y;
+				head.prevZ += newZ - head.z;
+				head.x = newX;
+				head.y = newY;
+				head.z = newZ;
 			}
-			applyTorsoLocalPosition(neck, head, hx, hy, hz, eX, eY, eZ);
 		}
 	}
 
@@ -755,8 +1085,12 @@ public final class RagdollSkeleton {
 		double[] eY,
 		double[] eZ,
 		boolean isLeft,
-		boolean isLeg
+		boolean isLeg,
+		boolean positionOnly
 	) {
+		if (isGrabbed() && tipIdx == this.grabbedParticleIndex) {
+			return;
+		}
 		RagdollParticle neck = this.particles[NECK];
 		RagdollParticle pivot = this.particles[pivotIdx];
 		RagdollParticle tip = this.particles[tipIdx];
@@ -803,7 +1137,7 @@ public final class RagdollSkeleton {
 					modified = true;
 				}
 			}
-			// Also prevent arm from crossing past the opposite shoulder midline
+			// Also prevent resting arm from crossing past the opposite shoulder midline
 			if (isLeft && xt < 1.0 * u) {
 				xt = 1.0 * u;
 				modified = true;
@@ -811,7 +1145,7 @@ public final class RagdollSkeleton {
 				xt = -1.0 * u;
 				modified = true;
 			}
-			// Prevent arm from inverting upside-down above shoulder into the head
+			// Prevent resting arm from inverting upside-down above shoulder into the head
 			double minArmY = 2.0 * u;
 			if (yt < minArmY) {
 				yt = minArmY;
@@ -847,7 +1181,10 @@ public final class RagdollSkeleton {
 		}
 
 		if (modified) {
-			// Re-normalize to exact limbLength from the joint pivot while preserving the clamped surface plane
+			// 1. Apply inelastic normal projection onto the clamped plane first (shifting prevX/Y/Z only along the plane normal)
+			applyTorsoLocalPosition(neck, tip, xt, yt, zt, eX, eY, eZ);
+
+			// 2. Restore exact radial limbLength from the joint pivot (position-only so clamping never injects tangential velocity)
 			double pvx = (pivot.x - neck.x) * eX[0] + (pivot.y - neck.y) * eX[1] + (pivot.z - neck.z) * eX[2];
 			double pvy = (pivot.x - neck.x) * eY[0] + (pivot.y - neck.y) * eY[1] + (pivot.z - neck.z) * eY[2];
 			double pvz = (pivot.x - neck.x) * eZ[0] + (pivot.y - neck.y) * eZ[1] + (pivot.z - neck.z) * eZ[2];
@@ -872,7 +1209,15 @@ public final class RagdollSkeleton {
 					zt = pvz + relZ * scale;
 				}
 			}
-			applyTorsoLocalPosition(neck, tip, xt, yt, zt, eX, eY, eZ);
+			double newX = neck.x + xt * eX[0] + yt * eY[0] + zt * eZ[0];
+			double newY = neck.y + xt * eX[1] + yt * eY[1] + zt * eZ[1];
+			double newZ = neck.z + xt * eX[2] + yt * eY[2] + zt * eZ[2];
+			tip.prevX += newX - tip.x;
+			tip.prevY += newY - tip.y;
+			tip.prevZ += newZ - tip.z;
+			tip.x = newX;
+			tip.y = newY;
+			tip.z = newZ;
 		}
 	}
 
@@ -945,6 +1290,9 @@ public final class RagdollSkeleton {
 	}
 
 	private void solveCapsuleSegmentCollision(int p0Idx, int p1Idx, int q0Idx, int q1Idx, double minDist) {
+		if (isGrabbed() && (p1Idx == this.grabbedParticleIndex || q1Idx == this.grabbedParticleIndex)) {
+			return;
+		}
 		RagdollParticle p0 = this.particles[p0Idx];
 		RagdollParticle p1 = this.particles[p1Idx];
 		RagdollParticle q0 = this.particles[q0Idx];
@@ -1078,7 +1426,17 @@ public final class RagdollSkeleton {
 		}
 	}
 
-	private static boolean resolveParticleCollision(
+	private static boolean isTorsoStructuralNode(int particleIndex) {
+		return particleIndex == NECK
+			|| particleIndex == PELVIS
+			|| particleIndex == LEFT_SHOULDER
+			|| particleIndex == RIGHT_SHOULDER
+			|| particleIndex == LEFT_HIP
+			|| particleIndex == RIGHT_HIP;
+	}
+
+	private boolean resolveParticleCollision(
+		int particleIndex,
 		RagdollParticle p,
 		List<RagdollWorld.Box> boxes,
 		float bounciness,
@@ -1157,9 +1515,38 @@ public final class RagdollSkeleton {
 				double vy = p.y - p.prevY;
 				double vz = p.z - p.prevZ;
 
-				p.x += nx * penetration;
-				p.y += ny * penetration;
-				p.z += nz * penetration;
+				double corrX = nx * penetration;
+				double corrY = ny * penetration;
+				double corrZ = nz * penetration;
+
+				p.x += corrX;
+				p.y += corrY;
+				p.z += corrZ;
+
+				if (isTorsoStructuralNode(particleIndex)) {
+					// Co-translate the rest of the rigid torso frame so a single shoulder/hip
+					// hitting a block corner lifts/pushes the whole torso instead of getting
+					// pulled 92.5% back into the corner by enforceTorsoRigidity.
+					double share = 0.60;
+					double tx = corrX * share;
+					double ty = corrY * share;
+					double tz = corrZ * share;
+					int[] torsoNodes = {
+						NECK, PELVIS, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP, CHEST_FRONT
+					};
+					for (int torsoIdx : torsoNodes) {
+						if (torsoIdx == particleIndex) {
+							continue;
+						}
+						RagdollParticle tp = this.particles[torsoIdx];
+						tp.x += tx;
+						tp.y += ty;
+						tp.z += tz;
+						tp.prevX += tx;
+						tp.prevY += ty;
+						tp.prevZ += tz;
+					}
+				}
 
 				if (ny > 0.5) {
 					p.onGround = true;
@@ -1189,18 +1576,27 @@ public final class RagdollSkeleton {
 					}
 				}
 
-				double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.85);
-				double vtSpeedSq = vtX * vtX + vtY * vtY + vtZ * vtZ;
-				// Static friction threshold (stiction): if tangential speed is below threshold, stop sliding completely
-				double staticThreshold = 0.012 * groundFriction;
-				if (vtSpeedSq < staticThreshold * staticThreshold) {
-					vtX = 0.0;
-					vtY = 0.0;
-					vtZ = 0.0;
+				if (ny > 0.5) {
+					double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.85);
+					double vtSpeedSq = vtX * vtX + vtY * vtY + vtZ * vtZ;
+					// Static friction threshold (stiction) on horizontal supporting surfaces
+					double staticThreshold = 0.012 * groundFriction;
+					if (vtSpeedSq < staticThreshold * staticThreshold) {
+						vtX = 0.0;
+						vtY = 0.0;
+						vtZ = 0.0;
+					} else {
+						vtX *= slipScale;
+						vtY *= slipScale;
+						vtZ *= slipScale;
+					}
 				} else {
-					vtX *= slipScale;
-					vtY *= slipScale;
-					vtZ *= slipScale;
+					// Vertical walls / steep side faces: light sliding friction and zero vertical stiction
+					// so limbs leaning against walls slide down under gravity instead of sticking
+					double wallSlipScale = Math.max(0.5, 1.0 - groundFriction * 0.25);
+					vtX *= wallSlipScale;
+					vtY *= wallSlipScale;
+					vtZ *= wallSlipScale;
 				}
 
 				double newVn = vn < -0.015 ? -vn * bounciness : 0.0;

@@ -17,6 +17,18 @@ public final class DistanceConstraint {
 	}
 
 	public void solve(RagdollParticle[] particles) {
+		solve(particles, false, -1);
+	}
+
+	public void solve(RagdollParticle[] particles, boolean positionOnly) {
+		solve(particles, positionOnly, -1);
+	}
+
+	public void solve(RagdollParticle[] particles, boolean positionOnly, int anchoredIndex) {
+		solve(particles, positionOnly, anchoredIndex, -1);
+	}
+
+	public void solve(RagdollParticle[] particles, boolean positionOnly, int anchoredIndex, int secondaryAnchorIndex) {
 		RagdollParticle a = particles[this.indexA];
 		RagdollParticle b = particles[this.indexB];
 
@@ -29,18 +41,47 @@ public final class DistanceConstraint {
 			distSq = dy * dy;
 		}
 		double dist = Math.sqrt(distSq);
-		double totalInvMass = a.invMass + b.invMass;
+		double invMassA = a.invMass;
+		double invMassB = b.invMass;
+		if (this.indexA == anchoredIndex) {
+			invMassA *= 0.05;
+		} else if (this.indexB == anchoredIndex) {
+			invMassB *= 0.05;
+		} else if (secondaryAnchorIndex >= 0) {
+			if (this.indexA == secondaryAnchorIndex) {
+				invMassA *= 0.10;
+			} else if (this.indexB == secondaryAnchorIndex) {
+				invMassB *= 0.10;
+			}
+		}
+		double totalInvMass = invMassA + invMassB;
 		if (totalInvMass <= 0.0) {
 			return;
 		}
 
 		double diff = (dist - this.restLength) / (dist * totalInvMass) * this.stiffness;
-		a.x += dx * a.invMass * diff;
-		a.y += dy * a.invMass * diff;
-		a.z += dz * a.invMass * diff;
+		double dax = dx * invMassA * diff;
+		double day = dy * invMassA * diff;
+		double daz = dz * invMassA * diff;
+		double dbx = -dx * invMassB * diff;
+		double dby = -dy * invMassB * diff;
+		double dbz = -dz * invMassB * diff;
 
-		b.x -= dx * b.invMass * diff;
-		b.y -= dy * b.invMass * diff;
-		b.z -= dz * b.invMass * diff;
+		a.x += dax;
+		a.y += day;
+		a.z += daz;
+
+		b.x += dbx;
+		b.y += dby;
+		b.z += dbz;
+
+		if (positionOnly) {
+			a.prevX += dax;
+			a.prevY += day;
+			a.prevZ += daz;
+			b.prevX += dbx;
+			b.prevY += dby;
+			b.prevZ += dbz;
+		}
 	}
 }
