@@ -53,6 +53,13 @@ public final class DistanceConstraint {
 			} else if (this.indexB == secondaryAnchorIndex) {
 				invMassB *= 0.10;
 			}
+		} else {
+			double stretch = dist - this.restLength;
+			if (b.onGround && !a.onGround && (-dy * stretch) < 0.0) {
+				invMassB *= 0.05;
+			} else if (a.onGround && !b.onGround && (dy * stretch) < 0.0) {
+				invMassA *= 0.05;
+			}
 		}
 		double totalInvMass = invMassA + invMassB;
 		if (totalInvMass <= 0.0) {

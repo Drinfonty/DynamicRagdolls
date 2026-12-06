@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -143,36 +142,30 @@ public final class ClientRagdollWorld implements RagdollWorld {
 			return;
 		}
 
-		BlockParticleOption blockParticle = new BlockParticleOption(ParticleTypes.BLOCK, state);
 		if (intensity >= 1.0f) {
-			int count = Math.min(5, Math.max(2, (int) intensity));
+			int count = intensity >= 1.8f ? 4 : 3;
+			double angleOffset = Math.random() * Math.PI * 2.0;
 			for (int i = 0; i < count; i++) {
-				double spreadAngle = (Math.PI * 2.0 * i) / count + (Math.random() - 0.5) * 0.4;
-				double spreadSpeed = 0.05 + Math.random() * 0.08 * intensity;
-				double px = x + (Math.random() - 0.5) * 0.25;
-				double py = y + 0.02;
-				double pz = z + (Math.random() - 0.5) * 0.25;
-				double pvx = Math.cos(spreadAngle) * spreadSpeed + vx * 0.2;
-				double pvy = 0.08 + Math.random() * 0.12 * Math.min(2.0, intensity);
-				double pvz = Math.sin(spreadAngle) * spreadSpeed + vz * 0.2;
-				this.level.addParticle(blockParticle, px, py, pz, pvx, pvy, pvz);
+				double spreadAngle = angleOffset + (Math.PI * 2.0 * i) / count + (Math.random() - 0.5) * 0.5;
+				double spreadSpeed = 0.03 + Math.random() * 0.035 * Math.min(2.0, intensity);
+				double px = x + Math.cos(spreadAngle) * 0.12;
+				double py = y + 0.05;
+				double pz = z + Math.sin(spreadAngle) * 0.12;
+				double pvx = Math.cos(spreadAngle) * spreadSpeed + vx * 0.15;
+				double pvy = 0.012 + Math.random() * 0.015 * Math.min(2.0, intensity);
+				double pvz = Math.sin(spreadAngle) * spreadSpeed + vz * 0.15;
+				this.level.addParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE, px, py, pz, pvx, pvy, pvz);
 			}
-
-			if (intensity >= 2.0f) {
-				this.level.addParticle(
-					ParticleTypes.DUST_PLUME,
-					x, y + 0.05, z,
-					0.0, 0.03, 0.0
-				);
-			}
-		} else {
-			double px = x + (Math.random() - 0.5) * 0.2;
-			double py = y + 0.02;
-			double pz = z + (Math.random() - 0.5) * 0.2;
-			double pvx = -vx * 0.35 + (Math.random() - 0.5) * 0.04;
-			double pvy = 0.03 + Math.random() * 0.03;
-			double pvz = -vz * 0.35 + (Math.random() - 0.5) * 0.04;
-			this.level.addParticle(blockParticle, px, py, pz, pvx, pvy, pvz);
+		} else if (Math.random() < 0.45) {
+			double spreadAngle = Math.random() * Math.PI * 2.0;
+			double spreadSpeed = 0.02 + Math.random() * 0.02;
+			double px = x + (Math.random() - 0.5) * 0.16;
+			double py = y + 0.04;
+			double pz = z + (Math.random() - 0.5) * 0.16;
+			double pvx = Math.cos(spreadAngle) * spreadSpeed - vx * 0.20;
+			double pvy = 0.010 + Math.random() * 0.012;
+			double pvz = Math.sin(spreadAngle) * spreadSpeed - vz * 0.20;
+			this.level.addParticle(ParticleTypes.CAMPFIRE_COSY_SMOKE, px, py, pz, pvx, pvy, pvz);
 		}
 	}
 

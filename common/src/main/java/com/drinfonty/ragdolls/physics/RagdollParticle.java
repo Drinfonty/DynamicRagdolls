@@ -17,6 +17,7 @@ public final class RagdollParticle {
 	public double renderPrevZ;
 
 	public final double radius;
+	public final double mass;
 	public final double invMass;
 	public boolean onGround;
 
@@ -31,6 +32,7 @@ public final class RagdollParticle {
 		this.renderPrevY = y;
 		this.renderPrevZ = z;
 		this.radius = radius;
+		this.mass = mass;
 		this.invMass = mass > 0.0 ? 1.0 / mass : 0.0;
 		this.onGround = false;
 	}

@@ -33,8 +33,8 @@ public final class JointAngleConstraint {
 	}
 
 	/**
-	 * Projects the tip particle back inside the allowed cone around the torso-relative axis
-	 * without injecting outward velocity or pulling the torso center of mass.
+	 * Applies progressive joint-limit braking, airborne neutral-pose restoring pull, and hard cone
+	 * clamping without injecting outward velocity or shoving grounded limbs into the floor.
 	 */
 	public void solve(
 		RagdollParticle[] particles,
@@ -42,6 +42,29 @@ public final class JointAngleConstraint {
 		double[] torsoEy,
 		double[] torsoEz,
 		double coneScale
+	) {
+		solve(particles, torsoEx, torsoEy, torsoEz, coneScale, true);
+	}
+
+	public void solve(
+		RagdollParticle[] particles,
+		double[] torsoEx,
+		double[] torsoEy,
+		double[] torsoEz,
+		double coneScale,
+		boolean firstIter
+	) {
+		solve(particles, torsoEx, torsoEy, torsoEz, coneScale, firstIter, true);
+	}
+
+	public void solve(
+		RagdollParticle[] particles,
+		double[] torsoEx,
+		double[] torsoEy,
+		double[] torsoEz,
+		double coneScale,
+		boolean firstIter,
+		boolean airborne
 	) {
 		RagdollParticle pivot = particles[this.pivotIndex];
 		RagdollParticle tip = particles[this.tipIndex];
@@ -73,16 +96,18 @@ public final class JointAngleConstraint {
 		double dirZ = dz / dist;
 
 		double maxAngle = Math.min(Math.PI * 0.85, this.baseMaxAngleRad * coneScale);
-		double minCos = Math.cos(maxAngle);
-		double dot = dirX * refX + dirY * refY + dirZ * refZ;
+		double softStart = maxAngle * 0.65;
+		double dot = Math.max(-1.0, Math.min(1.0, dirX * refX + dirY * refY + dirZ * refZ));
+		double angle = Math.acos(dot);
 
-		if (dot < minCos) {
-			// Decompose dir into component along ref and perpendicular to ref
+		if (angle >= maxAngle) {
+			// Zone 3: Hard anatomical movement limit
 			double perpX = dirX - dot * refX;
 			double perpY = dirY - dot * refY;
 			double perpZ = dirZ - dot * refZ;
 			double perpLen = Math.sqrt(perpX * perpX + perpY * perpY + perpZ * perpZ);
 
+			double minCos = Math.cos(maxAngle);
 			double sinMax = Math.sin(maxAngle);
 			double clampedX;
 			double clampedY;
@@ -101,10 +126,13 @@ public final class JointAngleConstraint {
 			double targetY = pivot.y + clampedY * dist;
 			double targetZ = pivot.z + clampedZ * dist;
 
-			// Apply soft inelastic angular projection to the limb tip without kicking the torso socket
+			// Apply soft inelastic angular projection to the limb tip without shoving grounded limbs into the floor
 			double corrX = (targetX - tip.x) * 0.55;
 			double corrY = (targetY - tip.y) * 0.55;
 			double corrZ = (targetZ - tip.z) * 0.55;
+			if (tip.onGround && corrY < 0.0) {
+				corrY = 0.0;
+			}
 			double corrLenSq = corrX * corrX + corrY * corrY + corrZ * corrZ;
 
 			double vx = tip.x - tip.prevX;
@@ -129,6 +157,73 @@ public final class JointAngleConstraint {
 			tip.prevX = tip.x - vx;
 			tip.prevY = tip.y - vy;
 			tip.prevZ = tip.z - vz;
+		} else if (firstIter && angle > softStart) {
+			// Zone 2: Progressive soft-stop braking near movement limit
+			double t = (angle - softStart) / Math.max(1.0e-5, maxAngle - softStart);
+			// Pure tangential outward unit vector perpendicular to dir and pointing away from ref
+			double outX = dirX * dot - refX;
+			double outY = dirY * dot - refY;
+			double outZ = dirZ * dot - refZ;
+			double outLen = Math.sqrt(outX * outX + outY * outY + outZ * outZ);
+			if (outLen > 1.0e-7) {
+				outX /= outLen;
+				outY /= outLen;
+				outZ /= outLen;
+
+				double relVx = (tip.x - tip.prevX) - (pivot.x - pivot.prevX);
+				double relVy = (tip.y - tip.prevY) - (pivot.y - pivot.prevY);
+				double relVz = (tip.z - tip.prevZ) - (pivot.z - pivot.prevZ);
+				double vOut = relVx * outX + relVy * outY + relVz * outZ;
+				if (vOut > 0.0) {
+					double brake = t * t * 0.75;
+					double dvx = outX * (vOut * brake);
+					double dvy = outY * (vOut * brake);
+					double dvz = outZ * (vOut * brake);
+					tip.prevX += dvx;
+					tip.prevY += dvy;
+					tip.prevZ += dvz;
+				}
+			}
+
+			// Subtle inward cushion toward neutral so limb decelerates smoothly near limit
+			double cushion = t * t * 0.04;
+			double targetDirX = dirX + (refX - dirX) * cushion;
+			double targetDirY = dirY + (refY - dirY) * cushion;
+			double targetDirZ = dirZ + (refZ - dirZ) * cushion;
+			double tLen = Math.sqrt(targetDirX * targetDirX + targetDirY * targetDirY + targetDirZ * targetDirZ);
+			if (tLen > 1.0e-7) {
+				double corrX = (pivot.x + (targetDirX / tLen) * dist) - tip.x;
+				double corrY = (pivot.y + (targetDirY / tLen) * dist) - tip.y;
+				double corrZ = (pivot.z + (targetDirZ / tLen) * dist) - tip.z;
+				if (tip.onGround && corrY < 0.0) {
+					corrY = 0.0;
+				}
+				tip.x += corrX;
+				tip.y += corrY;
+				tip.z += corrZ;
+				tip.prevX += corrX;
+				tip.prevY += corrY;
+				tip.prevZ += corrZ;
+			}
+		} else if (firstIter && airborne && !tip.onGround && !pivot.onGround && angle > 0.03) {
+			// Zone 1 (Airborne only): Gentle restoring force toward neutral pose,
+			// weak enough that it is only noticeable while falling to prevent flailing.
+			double neutralPull = 0.015;
+			double targetDirX = dirX + (refX - dirX) * neutralPull;
+			double targetDirY = dirY + (refY - dirY) * neutralPull;
+			double targetDirZ = dirZ + (refZ - dirZ) * neutralPull;
+			double tLen = Math.sqrt(targetDirX * targetDirX + targetDirY * targetDirY + targetDirZ * targetDirZ);
+			if (tLen > 1.0e-7) {
+				double corrX = (pivot.x + (targetDirX / tLen) * dist) - tip.x;
+				double corrY = (pivot.y + (targetDirY / tLen) * dist) - tip.y;
+				double corrZ = (pivot.z + (targetDirZ / tLen) * dist) - tip.z;
+				tip.x += corrX;
+				tip.y += corrY;
+				tip.z += corrZ;
+				tip.prevX += corrX;
+				tip.prevY += corrY;
+				tip.prevZ += corrZ;
+			}
 		}
 	}
 }

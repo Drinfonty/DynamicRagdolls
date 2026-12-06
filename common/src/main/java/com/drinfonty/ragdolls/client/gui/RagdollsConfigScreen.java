@@ -113,11 +113,11 @@ public class RagdollsConfigScreen extends Screen {
 			() -> Component.literal("Lifetime: " + config.ragdollLifetimeSeconds + "s")
 		));
 
-		// Row 4 Right: Slider for Knockback Force (0.2x - 3.0x)
+		// Row 4 Right: Slider for Knockback Force (0.0x - 3.0x)
 		this.addRenderableWidget(new ConfigSlider(
 			rightX, startY + 96, colWidth, buttonHeight,
-			(config.knockbackMultiplier - 0.2f) / 2.8f,
-			val -> config.knockbackMultiplier = 0.2f + (float) (val * 2.8f),
+			config.knockbackMultiplier / 3.0f,
+			val -> config.knockbackMultiplier = (float) (val * 3.0f),
 			() -> Component.literal("Knockback: " + (Math.round(config.knockbackMultiplier * 10.0f) / 10.0f) + "x")
 		));
 

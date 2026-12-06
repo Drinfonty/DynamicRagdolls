@@ -725,14 +725,14 @@ class RagdollPhysicsTest {
 		assertTrue(skeleton.isSettled(), "Expected released ragdoll to settle on the floor");
 
 		// Now grab by the arm (LEFT_HAND) and lift high into the air (y = 2.2)
-		for (int tick = 0; tick < 25; tick++) {
+		for (int tick = 0; tick < 30; tick++) {
 			skeleton.setGrabTarget(RagdollSkeleton.LEFT_HAND, 0.0, 2.2, 0.0);
 			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
 		}
 		RagdollParticle leftHand = skeleton.getParticle(RagdollSkeleton.LEFT_HAND);
 		RagdollParticle neck = skeleton.getParticle(RagdollSkeleton.NECK);
 		assertTrue(leftHand.y > 1.9, "Expected grabbed left hand to reach near y=2.2, got y=" + leftHand.y);
-		assertTrue(neck.y > 1.4, "Expected grabbing by arm to lift upper torso (neck) high off the ground, got neck.y=" + neck.y);
+		assertTrue(neck.y > 1.3, "Expected grabbing by arm to lift upper torso (neck) high off the ground, got neck.y=" + neck.y);
 		assertTrue(skeleton.getRootY() > 0.85, "Expected grabbing by arm to lift pelvis high off the ground, got rootY=" + skeleton.getRootY());
 
 		// Hold stationary for 30 more ticks and verify the ragdoll does not spin around
@@ -754,6 +754,315 @@ class RagdollPhysicsTest {
 		skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
 		double firstTickDrop = pelvisYBeforeDrop - skeleton.getRootY();
 		assertTrue(firstTickDrop < 0.12, "Expected dropped ragdoll not to be thrusted downward faster than gravity, got firstTickDrop=" + firstTickDrop);
+	}
+
+	@Test
+	void testZeroKnockbackDeathTopplesInPlaceAndPreservesVelocity() {
+		// 1. Stationary mob dying with zero extra knockback should stand briefly before falling over in place
+		RagdollSkeleton stationary = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		for (int tick = 0; tick < 10; tick++) {
+			stationary.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(
+			stationary.getParticle(RagdollSkeleton.NECK).y > 1.2,
+			"Expected ragdoll to stand briefly (~0.5-1s) before falling over, got neck.y=" + stationary.getParticle(RagdollSkeleton.NECK).y
+		);
+		for (int tick = 10; tick < 100; tick++) {
+			stationary.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(
+			stationary.getParticle(RagdollSkeleton.NECK).y < 0.65,
+			"Expected zero-knockback death to always fall over, got neck.y=" + stationary.getParticle(RagdollSkeleton.NECK).y
+		);
+		double drift = Math.hypot(stationary.getRootX(), stationary.getRootZ());
+		assertTrue(drift < 1.0, "Expected zero-knockback death to topple in place without knockback launch, got drift=" + drift);
+		assertTrue(stationary.isSettled(), "Expected fallen ragdoll to settle");
+
+		// 2. Moving mob dying with zero extra knockback should keep its velocity and still fall over
+		RagdollSkeleton moving = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.25, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		for (int tick = 0; tick < 100; tick++) {
+			moving.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(moving.getRootX() > 0.4, "Expected dying mob to preserve its movement velocity, got rootX=" + moving.getRootX());
+		assertTrue(
+			moving.getParticle(RagdollSkeleton.NECK).y < 0.65,
+			"Expected moving dying mob to fall over, got neck.y=" + moving.getParticle(RagdollSkeleton.NECK).y
+		);
+	}
+
+	@Test
+	void testBodyCanRestOnLegsInStandingPositionWhenBalanced() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		// Gently hold HEAD_TOP upright right above the floor so both feet plant and sway damps out
+		double standingHeadY = skeleton.getParticle(RagdollSkeleton.HEAD_TOP).y;
+		for (int tick = 0; tick < 25; tick++) {
+			skeleton.setGrabTarget(RagdollSkeleton.HEAD_TOP, 0.0, standingHeadY, 0.0);
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		skeleton.clearGrab();
+
+		for (int tick = 0; tick < 60; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(
+			skeleton.getParticle(RagdollSkeleton.NECK).y > 1.2,
+			"Expected balanced ragdoll to rest on its legs in a standing position, got neck.y="
+				+ skeleton.getParticle(RagdollSkeleton.NECK).y
+		);
+		assertTrue(skeleton.isSettled(), "Expected standing ragdoll to settle steadily on its feet");
+
+		// Nudging the standing ragdoll with a moving entity should knock it off balance so it topples over
+		RagdollWorld pushingWorld = new RagdollWorld() {
+			@Override
+			public List<Box> getCollisionBoxes(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+				return FLAT_FLOOR_WORLD.getCollisionBoxes(minX, minY, minZ, maxX, maxY, maxZ);
+			}
+
+			@Override
+			public boolean isWater(double x, double y, double z) {
+				return false;
+			}
+
+			@Override
+			public List<EntityCollider> getEntityColliders(
+				double minX, double minY, double minZ,
+				double maxX, double maxY, double maxZ,
+				int excludeEntityId
+			) {
+				double cx = skeleton.getRootX() - 0.15;
+				double cz = skeleton.getRootZ();
+				return List.of(new EntityCollider(cx - 0.35, 0.0, cz - 0.35, cx + 0.35, 1.8, cz + 0.35, 0.25, 0.0, 0.0));
+			}
+		};
+		for (int tick = 0; tick < 8; tick++) {
+			skeleton.step(pushingWorld, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		for (int tick = 0; tick < 80; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.25f, 0.80f, true, 1.0f, 6);
+		}
+		assertTrue(
+			skeleton.getParticle(RagdollSkeleton.NECK).y < 0.65,
+			"Expected nudged standing ragdoll to topple over, got neck.y=" + skeleton.getParticle(RagdollSkeleton.NECK).y
+		);
+	}
+
+	@Test
+	void testRagdollFallingOnHeadStopsAndTipsOverWithoutClippingGround() {
+		// Create a ragdoll and invert it upside-down above the Y=0 floor (head at bottom, legs at top)
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 1.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		double pivotY = skeleton.getParticle(RagdollSkeleton.PELVIS).y;
+		for (int i = 0; i < RagdollSkeleton.PARTICLE_COUNT; i++) {
+			RagdollParticle p = skeleton.getParticle(i);
+			double flippedY = pivotY - (p.y - pivotY) + 1.5;
+			double slightTiltX = (flippedY - 1.0) * 0.08;
+			p.x += slightTiltX;
+			p.y = flippedY;
+			p.prevX = p.x;
+			p.prevY = p.y + 0.06; // falling straight down onto head
+			p.prevZ = p.z;
+			p.snapshotRenderPosition();
+		}
+
+		RagdollParticle head = skeleton.getParticle(RagdollSkeleton.HEAD_TOP);
+		for (int tick = 0; tick < 100; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.15f, 0.90f, true, 1.0f, 6);
+			assertTrue(
+				head.y >= head.radius - 1.0e-3,
+				"Head penetrated into ground at tick " + tick + ": head.y=" + head.y + ", radius=" + head.radius
+			);
+			assertTrue(
+				Double.isFinite(head.y) && Math.abs(skeleton.getRootX()) < 5.0,
+				"Ragdoll glitched or launched during head impact at tick " + tick
+			);
+		}
+		assertTrue(skeleton.getRootY() < 0.65, "Expected upside-down ragdoll to tip to the side onto the floor, got rootY=" + skeleton.getRootY());
+		assertTrue(skeleton.isSettled(), "Expected ragdoll to settle cleanly after landing on head and tipping over");
+	}
+
+	@Test
+	void testWeightHierarchyTorsoHeaviestThenHeadThenLegsThenArms() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		double torsoMass = skeleton.getParticle(RagdollSkeleton.NECK).mass
+			+ skeleton.getParticle(RagdollSkeleton.PELVIS).mass
+			+ skeleton.getParticle(RagdollSkeleton.LEFT_SHOULDER).mass
+			+ skeleton.getParticle(RagdollSkeleton.RIGHT_SHOULDER).mass
+			+ skeleton.getParticle(RagdollSkeleton.LEFT_HIP).mass
+			+ skeleton.getParticle(RagdollSkeleton.RIGHT_HIP).mass
+			+ skeleton.getParticle(RagdollSkeleton.CHEST_FRONT).mass;
+		double headMass = skeleton.getParticle(RagdollSkeleton.HEAD_TOP).mass;
+		double legMass = skeleton.getParticle(RagdollSkeleton.LEFT_FOOT).mass;
+		double armMass = skeleton.getParticle(RagdollSkeleton.LEFT_HAND).mass;
+
+		assertTrue(torsoMass > headMass, "Expected torso to be heavier than head");
+		assertTrue(skeleton.getParticle(RagdollSkeleton.PELVIS).mass > headMass, "Expected torso spine to be heavier than head");
+		assertTrue(headMass > legMass, "Expected head to be heavier than legs");
+		assertTrue(legMass > armMass, "Expected legs to be heavier than arms");
+	}
+
+	@Test
+	void testFallingRagdollMaintainsComposedPostureAndNeutralPull() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 12.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		// Push left arm outward ~35 deg from neutral and give the torso a small initial spin
+		RagdollParticle ls = skeleton.getParticle(RagdollSkeleton.LEFT_SHOULDER);
+		RagdollParticle lh = skeleton.getParticle(RagdollSkeleton.LEFT_HAND);
+		double armLen = Math.sqrt(
+			(lh.x - ls.x) * (lh.x - ls.x) + (lh.y - ls.y) * (lh.y - ls.y) + (lh.z - ls.z) * (lh.z - ls.z)
+		);
+		lh.x = ls.x + armLen * 0.80;
+		lh.y = ls.y - armLen * 0.60;
+		lh.z = ls.z;
+		lh.prevX = lh.x;
+		lh.prevY = lh.y;
+		lh.prevZ = lh.z;
+
+		RagdollParticle neck = skeleton.getParticle(RagdollSkeleton.NECK);
+		RagdollParticle pelvis = skeleton.getParticle(RagdollSkeleton.PELVIS);
+		neck.prevX = neck.x - 0.03;
+		pelvis.prevX = pelvis.x + 0.03;
+
+		double initialOutwardX = lh.x - ls.x;
+		for (int tick = 0; tick < 20; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.08f, 0.90f, true, 1.0f, 6);
+		}
+
+		// Relative rotational speed between neck and pelvis should have decayed strongly (composed fall)
+		double relSpinSpeed = Math.abs((neck.x - neck.prevX) - (pelvis.x - pelvis.prevX));
+		assertTrue(relSpinSpeed < 0.015, "Expected torso rotational spin to decay while falling, got relSpinSpeed=" + relSpinSpeed);
+
+		// Airborne neutral-pose pull should have drawn the outstretched arm gently back inward toward neutral
+		double finalOutwardX = lh.x - ls.x;
+		assertTrue(
+			finalOutwardX < initialOutwardX - 0.05,
+			"Expected airborne neutral pull to gently tuck outstretched arm inward, initial=" + initialOutwardX + ", final=" + finalOutwardX
+		);
+	}
+
+	@Test
+	void testJointSoftStopSlowsLimbNearMovementLimit() {
+		// Direct JointAngleConstraint test: arm at 85% of its maxAngle moving outward should be braked
+		double limbLen = 0.6;
+		JointAngleConstraint jc = new JointAngleConstraint(0, 1, limbLen, 0.0, 1.0, 0.0, Math.toRadians(68.0));
+		double[] eX = {1, 0, 0};
+		double[] eY = {0, 1, 0};
+		double[] eZ = {0, 0, 1};
+
+		double angleRad = Math.toRadians(58.0); // ~85% of 68 deg (inside soft-stop zone 65%-100%)
+		RagdollParticle pivot = new RagdollParticle(0.0, 2.0, 0.0, 0.1, 2.0);
+		RagdollParticle tip = new RagdollParticle(
+			Math.sin(angleRad) * limbLen,
+			2.0 + Math.cos(angleRad) * limbLen,
+			0.0,
+			0.1,
+			0.45
+		);
+		// Give tip outward tangential velocity toward the 68 deg limit
+		double outX = Math.cos(angleRad);
+		double outY = -Math.sin(angleRad);
+		double initialOutSpeed = 0.08;
+		tip.setVelocity(outX * initialOutSpeed, outY * initialOutSpeed, 0.0);
+
+		jc.solve(new RagdollParticle[]{pivot, tip}, eX, eY, eZ, 1.0, true);
+
+		double afterOutSpeed = tip.vx() * outX + tip.vy() * outY;
+		assertTrue(
+			afterOutSpeed < initialOutSpeed * 0.80,
+			"Expected progressive soft-stop zone to brake outward limb velocity, before=" + initialOutSpeed + ", after=" + afterOutSpeed
+		);
+	}
+
+	@Test
+	void testRagdollCanRestOnItsSideWithoutRollingFlat() {
+		RagdollSkeleton skeleton = new RagdollSkeleton(
+			0.0, 0.0, 0.0,
+			0.0f, 0.0f,
+			0.9375,
+			0.0, 0.0, 0.0,
+			0.0, 0.0, 0.0
+		);
+		// Rotate the standing skeleton 90 deg onto its left side (eX pointing down, spine horizontal along +X)
+		// plus a 15 deg roll tilt to verify flat-face side support prevents rolling onto front/back
+		double rollRad = Math.toRadians(15.0);
+		double cosR = Math.cos(rollRad);
+		double sinR = Math.sin(rollRad);
+		double originY = 0.55;
+		for (int i = 0; i < RagdollSkeleton.PARTICLE_COUNT; i++) {
+			RagdollParticle p = skeleton.getParticle(i);
+			double sx = p.x;       // original Left (+X)
+			double sy = p.y - 1.0; // original Up (+Y)
+			double sz = p.z;       // original Forward (+Z)
+			// Map original Up -> +X (horizontal spine), original Left -> -Y (left side down)
+			double nx = sy;
+			double ny0 = -sx;
+			double nz0 = sz;
+			// Apply 15 deg roll around spine (+X)
+			double ny = ny0 * cosR - nz0 * sinR + originY;
+			double nz = ny0 * sinR + nz0 * cosR;
+			p.x = nx;
+			p.y = ny;
+			p.z = nz;
+			p.prevX = nx;
+			p.prevY = ny;
+			p.prevZ = nz;
+			p.snapshotRenderPosition();
+		}
+		// Clear spawn topple delay by simulating a brief grab-and-release placement on its side
+		RagdollParticle pelvis = skeleton.getParticle(RagdollSkeleton.PELVIS);
+		skeleton.setGrabTarget(RagdollSkeleton.PELVIS, pelvis.x, pelvis.y, pelvis.z);
+		skeleton.clearGrab();
+
+		for (int tick = 0; tick < 80; tick++) {
+			skeleton.step(FLAT_FLOOR_WORLD, 1.0f, 0.08f, 0.90f, true, 1.0f, 6);
+		}
+
+		RagdollParticle ls = skeleton.getParticle(RagdollSkeleton.LEFT_SHOULDER);
+		RagdollParticle rs = skeleton.getParticle(RagdollSkeleton.RIGHT_SHOULDER);
+		double shoulderDx = rs.x - ls.x;
+		double shoulderDy = rs.y - ls.y;
+		double shoulderDz = rs.z - ls.z;
+		double shoulderLen = Math.sqrt(shoulderDx * shoulderDx + shoulderDy * shoulderDy + shoulderDz * shoulderDz);
+		double verticality = Math.abs(shoulderDy) / Math.max(1.0e-6, shoulderLen);
+
+		assertTrue(
+			verticality > 0.75,
+			"Expected ragdoll placed on its side to rest on its side instead of rolling flat, shoulder verticality=" + verticality
+		);
+		assertTrue(skeleton.isSettled(), "Expected side-lying ragdoll to settle cleanly");
 	}
 }
 

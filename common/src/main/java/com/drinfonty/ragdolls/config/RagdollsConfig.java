@@ -21,10 +21,10 @@ public class RagdollsConfig {
 	public boolean collisionSounds = true;
 	public int ragdollLifetimeSeconds = 15; // Range: 1 to 60 seconds
 	public int maxActiveRagdolls = 32; // Range: 4 to 100
-	public float knockbackMultiplier = 1.0f; // Range: 0.2 to 3.0
+	public float knockbackMultiplier = 0.0f; // Range: 0.0 to 3.0
 	public float gravityScale = 1.0f; // Range: 0.2 to 2.0
-	public float bounciness = 0.25f; // Range: 0.0 to 0.8
-	public float groundFriction = 0.80f; // Range: 0.1 to 1.0
+	public float bounciness = 0.08f; // Range: 0.0 to 0.8
+	public float groundFriction = 0.90f; // Range: 0.1 to 1.0
 
 	private static RagdollsConfig instance;
 
@@ -62,7 +62,7 @@ public class RagdollsConfig {
 		}
 		this.ragdollLifetimeSeconds = Math.max(1, Math.min(60, this.ragdollLifetimeSeconds));
 		this.maxActiveRagdolls = Math.max(4, Math.min(100, this.maxActiveRagdolls));
-		this.knockbackMultiplier = Math.max(0.2f, Math.min(3.0f, this.knockbackMultiplier));
+		this.knockbackMultiplier = Math.max(0.0f, Math.min(3.0f, this.knockbackMultiplier));
 		this.gravityScale = Math.max(0.2f, Math.min(2.0f, this.gravityScale));
 		this.bounciness = Math.max(0.0f, Math.min(0.8f, this.bounciness));
 		this.groundFriction = Math.max(0.1f, Math.min(1.0f, this.groundFriction));
@@ -93,10 +93,10 @@ public class RagdollsConfig {
 		this.collisionSounds = true;
 		this.ragdollLifetimeSeconds = 15;
 		this.maxActiveRagdolls = 32;
-		this.knockbackMultiplier = 1.0f;
+		this.knockbackMultiplier = 0.0f;
 		this.gravityScale = 1.0f;
-		this.bounciness = 0.25f;
-		this.groundFriction = 0.80f;
+		this.bounciness = 0.08f;
+		this.groundFriction = 0.90f;
 	}
 
 	public boolean isHumanoidsEnabled() {

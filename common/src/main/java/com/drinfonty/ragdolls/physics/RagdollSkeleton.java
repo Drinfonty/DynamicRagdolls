@@ -24,7 +24,7 @@ public final class RagdollSkeleton {
 
 	private static final int SUBSTEPS = 4;
 	private static final double BASE_GRAVITY_PER_TICK = 0.055;
-	private static final double AIR_DAMPING = 0.985;
+	private static final double AIR_DAMPING = 0.975;
 	private static final double WATER_DAMPING = 0.84;
 	private static final double WATER_BUOYANCY_PER_TICK = 0.042;
 	private static final double SETTLE_SPEED_SQ_THRESHOLD = 4.0e-5;
@@ -40,11 +40,16 @@ public final class RagdollSkeleton {
 	private boolean settled = false;
 	private List<RagdollWorld.Box> settledWorldBoxes = List.of();
 	private int soundCooldown = 0;
+	private int dustCooldown = 0;
 
 	private int grabbedParticleIndex = -1;
 	private double grabTargetX = 0.0;
 	private double grabTargetY = 0.0;
 	private double grabTargetZ = 0.0;
+
+	private int toppleDelayTicks = 0;
+	private double toppleDirX = 0.0;
+	private double toppleDirZ = 0.0;
 
 	public record RaycastHit(int particleIndex, double distance) {
 	}
@@ -77,20 +82,21 @@ public final class RagdollSkeleton {
 		double leftX = forwardZ;
 		double leftZ = -forwardX;
 
-		// Construct the 12 particles in world space at standing pose
-		this.particles[NECK] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 24.0 * u, 0.0, 2.2 * u, 1.4);
-		this.particles[PELVIS] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 12.0 * u, 0.0, 2.2 * u, 1.6);
-		this.particles[LEFT_SHOULDER] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 5.0 * u, 22.0 * u, 0.0, 1.8 * u, 1.0);
-		this.particles[RIGHT_SHOULDER] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -5.0 * u, 22.0 * u, 0.0, 1.8 * u, 1.0);
-		this.particles[LEFT_HIP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 1.9 * u, 12.0 * u, 0.0, 1.8 * u, 1.1);
-		this.particles[RIGHT_HIP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -1.9 * u, 12.0 * u, 0.0, 1.8 * u, 1.1);
-		this.particles[CHEST_FRONT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 18.0 * u, 3.5 * u, 1.8 * u, 0.8);
+		// Construct the 12 particles in world space at standing pose with realistic weight hierarchy:
+		// Torso (heaviest, total 16.4) > Head (2.0) > Legs (1.1 each) > Arms (0.45 each)
+		this.particles[NECK] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 24.0 * u, 0.0, 2.2 * u, 3.0);
+		this.particles[PELVIS] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 12.0 * u, 0.0, 2.2 * u, 3.6);
+		this.particles[LEFT_SHOULDER] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 5.0 * u, 22.0 * u, 0.0, 1.8 * u, 2.0);
+		this.particles[RIGHT_SHOULDER] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -5.0 * u, 22.0 * u, 0.0, 1.8 * u, 2.0);
+		this.particles[LEFT_HIP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 1.9 * u, 12.0 * u, 0.0, 1.8 * u, 2.2);
+		this.particles[RIGHT_HIP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -1.9 * u, 12.0 * u, 0.0, 1.8 * u, 2.2);
+		this.particles[CHEST_FRONT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 18.0 * u, 3.5 * u, 1.8 * u, 1.4);
 
-		this.particles[HEAD_TOP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 31.0 * u, 0.0, 3.6 * u, 1.0);
-		this.particles[LEFT_HAND] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 5.5 * u, 12.0 * u, 0.5 * u, 1.8 * u, 0.6);
-		this.particles[RIGHT_HAND] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -5.5 * u, 12.0 * u, -0.5 * u, 1.8 * u, 0.6);
-		this.particles[LEFT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 2.0 * u, 1.8 * u, 0.3 * u, 1.8 * u, 0.8);
-		this.particles[RIGHT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -2.0 * u, 1.8 * u, -0.3 * u, 1.8 * u, 0.8);
+		this.particles[HEAD_TOP] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 0.0, 31.0 * u, 0.0, 3.6 * u, 2.0);
+		this.particles[LEFT_HAND] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 5.5 * u, 12.0 * u, 0.5 * u, 1.8 * u, 0.45);
+		this.particles[RIGHT_HAND] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -5.5 * u, 12.0 * u, -0.5 * u, 1.8 * u, 0.45);
+		this.particles[LEFT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, 2.0 * u, 1.8 * u, 0.3 * u, 1.8 * u, 1.1);
+		this.particles[RIGHT_FOOT] = createNode(originX, originY, originZ, leftX, leftZ, forwardX, forwardZ, -2.0 * u, 1.8 * u, -0.3 * u, 1.8 * u, 1.1);
 
 		// 1. Primary limb bone distance constraints (solved first so limb tension flows into torso sockets)
 		double headLength = addRestDistance(NECK, HEAD_TOP, 1.0);
@@ -108,18 +114,30 @@ public final class RagdollSkeleton {
 		}
 
 		// 3. Anatomical joint angle cone constraints in torso frame (eX = Left, eY = Down, eZ = Back):
-		// - Head points UP (-eY), allowed cone ~40 deg so head cube never dips into shoulders/torso
-		this.jointConstraints.add(new JointAngleConstraint(NECK, HEAD_TOP, headLength, 0.0, -1.0, -0.05, Math.toRadians(40.0)));
-		// - Left arm points Down-OutwardLeft-SlightlyForward (+0.42 eX, +0.87 eY, -0.25 eZ), allowed cone ~75 deg
-		this.jointConstraints.add(new JointAngleConstraint(LEFT_SHOULDER, LEFT_HAND, leftArmLength, 0.42, 0.87, -0.25, Math.toRadians(75.0)));
-		// - Right arm points Down-OutwardRight-SlightlyForward (-0.42 eX, +0.87 eY, -0.25 eZ), allowed cone ~75 deg
-		this.jointConstraints.add(new JointAngleConstraint(RIGHT_SHOULDER, RIGHT_HAND, rightArmLength, -0.42, 0.87, -0.25, Math.toRadians(75.0)));
-		// - Left leg points Down-OutwardLeft-Forward (+0.22 eX, +0.92 eY, -0.30 eZ), allowed cone ~62 deg
-		this.jointConstraints.add(new JointAngleConstraint(LEFT_HIP, LEFT_FOOT, leftLegLength, 0.22, 0.92, -0.30, Math.toRadians(62.0)));
-		// - Right leg points Down-OutwardRight-Forward (-0.22 eX, +0.92 eY, -0.30 eZ), allowed cone ~62 deg
-		this.jointConstraints.add(new JointAngleConstraint(RIGHT_HIP, RIGHT_FOOT, rightLegLength, -0.22, 0.92, -0.30, Math.toRadians(62.0)));
+		// - Head points UP (-eY), allowed cone ~35 deg so head cube never dips into shoulders/torso
+		this.jointConstraints.add(new JointAngleConstraint(NECK, HEAD_TOP, headLength, 0.0, -1.0, -0.05, Math.toRadians(35.0)));
+		// - Left arm points Down-OutwardLeft-SlightlyForward (+0.42 eX, +0.87 eY, -0.25 eZ), allowed cone ~68 deg
+		this.jointConstraints.add(new JointAngleConstraint(LEFT_SHOULDER, LEFT_HAND, leftArmLength, 0.42, 0.87, -0.25, Math.toRadians(68.0)));
+		// - Right arm points Down-OutwardRight-SlightlyForward (-0.42 eX, +0.87 eY, -0.25 eZ), allowed cone ~68 deg
+		this.jointConstraints.add(new JointAngleConstraint(RIGHT_SHOULDER, RIGHT_HAND, rightArmLength, -0.42, 0.87, -0.25, Math.toRadians(68.0)));
+		// - Left leg points Down-OutwardLeft-Forward (+0.22 eX, +0.92 eY, -0.30 eZ), allowed cone ~55 deg
+		this.jointConstraints.add(new JointAngleConstraint(LEFT_HIP, LEFT_FOOT, leftLegLength, 0.22, 0.92, -0.30, Math.toRadians(55.0)));
+		// - Right leg points Down-OutwardRight-Forward (-0.22 eX, +0.92 eY, -0.30 eZ), allowed cone ~55 deg
+		this.jointConstraints.add(new JointAngleConstraint(RIGHT_HIP, RIGHT_FOOT, rightLegLength, -0.22, 0.92, -0.30, Math.toRadians(55.0)));
 
 		// 4. Apply initial entity velocity + directional death knockback impulse (with upper-body torque so ragdoll topples!)
+		boolean zeroKnockback = Math.abs(impulseX) + Math.abs(impulseZ) < 1.0e-4;
+		if (zeroKnockback) {
+			this.toppleDelayTicks = 18;
+			// Deterministic varied fall direction across backward, sideways, and diagonal angles
+			int dirBucket = Math.floorMod(Double.hashCode(originX * 73.1 + originZ * 37.7 + bodyYawDeg * 1.7), 8);
+			double localAngle = dirBucket * (Math.PI * 0.25) + 0.35;
+			double localFwd = -Math.cos(localAngle);
+			double localLeft = Math.sin(localAngle);
+			double toppleMag = 0.085;
+			this.toppleDirX = (forwardX * localFwd + leftX * localLeft) * toppleMag;
+			this.toppleDirZ = (forwardZ * localFwd + leftZ * localLeft) * toppleMag;
+		}
 		for (int i = 0; i < PARTICLE_COUNT; i++) {
 			RagdollParticle p = this.particles[i];
 			double heightFactor = switch (i) {
@@ -129,12 +147,10 @@ public final class RagdollSkeleton {
 				case PELVIS, LEFT_HIP, RIGHT_HIP -> 0.75;
 				default -> 0.35;
 			};
-			double fallBiasX = (Math.abs(impulseX) + Math.abs(impulseZ) < 1.0e-4) ? (-forwardX * 0.06 + leftX * 0.025) * heightFactor : 0.0;
-			double fallBiasZ = (Math.abs(impulseX) + Math.abs(impulseZ) < 1.0e-4) ? (-forwardZ * 0.06 + leftZ * 0.025) * heightFactor : 0.0;
 
-			double totalVx = (vx + impulseX * heightFactor + fallBiasX) / SUBSTEPS;
+			double totalVx = (vx + impulseX * heightFactor) / SUBSTEPS;
 			double totalVy = (vy + impulseY * (0.6 + 0.4 * heightFactor)) / SUBSTEPS;
-			double totalVz = (vz + impulseZ * heightFactor + fallBiasZ) / SUBSTEPS;
+			double totalVz = (vz + impulseZ * heightFactor) / SUBSTEPS;
 			p.setVelocity(totalVx, totalVy, totalVz);
 		}
 	}
@@ -231,6 +247,7 @@ public final class RagdollSkeleton {
 		this.grabTargetX = targetX;
 		this.grabTargetY = targetY;
 		this.grabTargetZ = targetZ;
+		this.toppleDelayTicks = 0;
 		this.settled = false;
 		this.settledTicks = 0;
 	}
@@ -358,6 +375,9 @@ public final class RagdollSkeleton {
 		if (this.soundCooldown > 0) {
 			this.soundCooldown--;
 		}
+		if (this.dustCooldown > 0) {
+			this.dustCooldown--;
+		}
 		for (RagdollParticle p : this.particles) {
 			p.snapshotRenderPosition();
 		}
@@ -418,11 +438,15 @@ public final class RagdollSkeleton {
 		int iterations = Math.max(2, solverIterations);
 		int activeTorsoNode = getActiveTorsoNode(this.grabbedParticleIndex);
 		for (int sub = 0; sub < SUBSTEPS; sub++) {
+			boolean ragdollAirborne = true;
 			for (RagdollParticle p : this.particles) {
+				if (p.onGround) {
+					ragdollAirborne = false;
+				}
 				boolean inWater = waterBuoyancy && world.isWater(p.x, p.y, p.z);
 				double damping = inWater ? subWaterDamping : (isGrabbed() ? subGrabDamping : subAirDamping);
 				if (p.onGround && !inWater) {
-					damping *= Math.max(0.65, 1.0 - groundFriction * 0.35);
+					damping *= Math.max(0.45, 1.0 - groundFriction * 0.55);
 				}
 				double vx = (p.x - p.prevX) * damping;
 				double vy = (p.y - p.prevY) * damping;
@@ -466,13 +490,13 @@ public final class RagdollSkeleton {
 					if (isGrabbed() && jc.tipIndex == this.grabbedParticleIndex) {
 						continue;
 					}
-					jc.solve(this.particles, torsoEx, torsoEy, torsoEz, jointConeScale);
+					jc.solve(this.particles, torsoEx, torsoEy, torsoEz, jointConeScale, !positionOnly, ragdollAirborne);
 				}
 
 				solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz, positionOnly);
 				solveLimbCapsuleCollisions();
 
-				boolean spawnDust = groundDustParticles && iter == 0;
+				boolean spawnDust = groundDustParticles && this.dustCooldown == 0 && sub == 0 && iter == 0;
 				boolean canPlaySound = collisionSounds && this.soundCooldown == 0 && iter == 0;
 				float effectiveBounciness = iter == 0 ? bounciness : 0.0f;
 				for (int i = 0; i < PARTICLE_COUNT; i++) {
@@ -493,18 +517,59 @@ public final class RagdollSkeleton {
 						this.soundCooldown = 4; // 200ms throttle between impacts
 						canPlaySound = false;
 					}
+					if (spawnDust && this.dustCooldown > 0) {
+						spawnDust = false;
+					}
 				}
 			}
 
-			// Anatomical joint internal friction: damp excess relative whipping velocity of limb tips
-			dampRelativeLimbVelocity(NECK, HEAD_TOP, 0.96);
-			dampRelativeLimbVelocity(LEFT_SHOULDER, LEFT_HAND, 0.96);
-			dampRelativeLimbVelocity(RIGHT_SHOULDER, RIGHT_HAND, 0.96);
-			dampRelativeLimbVelocity(LEFT_HIP, LEFT_FOOT, 0.96);
-			dampRelativeLimbVelocity(RIGHT_HIP, RIGHT_FOOT, 0.96);
+			// Stiffer anatomical joint viscosity: slow down limb whipping and prevent midair flailing
+			dampRelativeLimbVelocity(NECK, HEAD_TOP, 0.91);
+			dampRelativeLimbVelocity(LEFT_SHOULDER, LEFT_HAND, 0.92);
+			dampRelativeLimbVelocity(RIGHT_SHOULDER, RIGHT_HAND, 0.92);
+			dampRelativeLimbVelocity(LEFT_HIP, LEFT_FOOT, 0.93);
+			dampRelativeLimbVelocity(RIGHT_HIP, RIGHT_FOOT, 0.93);
+
+			if (!isGrabbed()) {
+				dampTorsoAngularVelocity();
+				if (this.toppleDelayTicks == 0 || this.toppleDelayTicks > 6) {
+					solveStandingJointSupport(torsoEy);
+				}
+				solveSideLyingSupport(torsoEx, torsoEy, torsoEz);
+			}
 		}
 
-		// Final polish pass to guarantee exact bone lengths and zero self-penetration after world collision
+		if (this.toppleDelayTicks > 0 && !isGrabbed()) {
+			this.toppleDelayTicks--;
+			if (this.toppleDelayTicks == 0) {
+				// Legs give way: apply gentle upper-body topple so the ragdoll falls over smoothly
+				for (int i = 0; i < PARTICLE_COUNT; i++) {
+					double heightFactor = switch (i) {
+						case HEAD_TOP -> 1.45;
+						case NECK, LEFT_SHOULDER, RIGHT_SHOULDER, CHEST_FRONT -> 1.25;
+						case LEFT_HAND, RIGHT_HAND -> 1.15;
+						case PELVIS, LEFT_HIP, RIGHT_HIP -> 0.75;
+						default -> 0.35;
+					};
+					double toppleWeight = Math.max(0.0, heightFactor - 0.55);
+					if (toppleWeight > 0.0) {
+						RagdollParticle p = this.particles[i];
+						p.prevX -= (this.toppleDirX * toppleWeight) / SUBSTEPS;
+						p.prevZ -= (this.toppleDirZ * toppleWeight) / SUBSTEPS;
+					}
+				}
+			} else if (this.toppleDelayTicks <= 6) {
+				// Progressive slight sway/lean right before losing balance
+				double leanX = (this.toppleDirX * 0.14) / SUBSTEPS;
+				double leanZ = (this.toppleDirZ * 0.14) / SUBSTEPS;
+				this.particles[HEAD_TOP].prevX -= leanX;
+				this.particles[HEAD_TOP].prevZ -= leanZ;
+				this.particles[NECK].prevX -= leanX * 0.75;
+				this.particles[NECK].prevZ -= leanZ * 0.75;
+			}
+		}
+
+		// Final polish pass: enforce exact bone lengths, self-collision, and ground-safe world collision
 		for (DistanceConstraint dc : this.distanceConstraints) {
 			dc.solve(this.particles, true, this.grabbedParticleIndex, activeTorsoNode);
 		}
@@ -517,6 +582,12 @@ public final class RagdollSkeleton {
 		}
 		solveTorsoLimbCollisions(torsoEx, torsoEy, torsoEz, true);
 		solveLimbCapsuleCollisions();
+		for (int i = 0; i < PARTICLE_COUNT; i++) {
+			if (i == CHEST_FRONT) {
+				continue;
+			}
+			resolveParticleCollision(i, this.particles[i], worldBoxes, 0.0f, groundFriction, world, false, false);
+		}
 
 		double maxSpeedSq = 0.0;
 		int groundedCount = 0;
@@ -537,7 +608,7 @@ public final class RagdollSkeleton {
 			}
 		}
 
-		if (!isGrabbed() && !nudgedByEntity && groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
+		if (!isGrabbed() && !nudgedByEntity && this.toppleDelayTicks == 0 && groundedCount >= 2 && maxSpeedSq < SETTLE_SPEED_SQ_THRESHOLD) {
 			this.settledTicks++;
 			if (this.settledTicks >= SETTLE_TICKS_REQUIRED) {
 				this.settled = true;
@@ -750,10 +821,12 @@ public final class RagdollSkeleton {
 		double nx,
 		double nz
 	) {
-		p.x += weight * pushX;
-		p.z += weight * pushZ;
-		p.prevX += weight * pushX * 0.55;
-		p.prevZ += weight * pushZ * 0.55;
+		double massResp = Math.max(0.55, Math.min(1.45, Math.sqrt(1.5 * p.invMass)));
+		double effWeight = weight * massResp;
+		p.x += effWeight * pushX;
+		p.z += effWeight * pushZ;
+		p.prevX += effWeight * pushX * 0.55;
+		p.prevZ += effWeight * pushZ * 0.55;
 
 		double approachSpeed = subVx * nx + subVz * nz;
 		if (approachSpeed > 0.0) {
@@ -764,12 +837,12 @@ public final class RagdollSkeleton {
 			double curVx = p.x - p.prevX;
 			double curVz = p.z - p.prevZ;
 			double curVy = p.y - p.prevY;
-			double blend = 0.45 * weight;
+			double blend = Math.min(0.85, 0.45 * effWeight);
 
 			p.prevX = p.x - (curVx + (targetVx - curVx) * blend);
 			p.prevZ = p.z - (curVz + (targetVz - curVz) * blend);
-			if (curVy < liftVy * weight) {
-				p.prevY = p.y - liftVy * weight;
+			if (curVy < liftVy * effWeight) {
+				p.prevY = p.y - liftVy * effWeight;
 			}
 		}
 	}
@@ -834,13 +907,238 @@ public final class RagdollSkeleton {
 		double tvy = tip.y - tip.prevY;
 		double tvz = tip.z - tip.prevZ;
 
-		double relVx = (tvx - pvx) * retention;
-		double relVy = (tvy - pvy) * retention;
-		double relVz = (tvz - pvz) * retention;
+		double relVx = tvx - pvx;
+		double relVy = tvy - pvy;
+		double relVz = tvz - pvz;
+		double relSpeedSq = relVx * relVx + relVy * relVy + relVz * relVz;
+		// Stronger low-speed static joint friction so limbs rest cleanly against each other at joints
+		double effectiveRetention = (relSpeedSq < 0.008 * 0.008) ? (retention * 0.85) : retention;
+		double damp = 1.0 - effectiveRetention;
 
-		tip.prevX = tip.x - (pvx + relVx);
-		tip.prevY = tip.y - (pvy + relVy);
-		tip.prevZ = tip.z - (pvz + relVz);
+		if (isGrabbed()) {
+			if (tipIdx != this.grabbedParticleIndex) {
+				tip.prevX = tip.x - (pvx + relVx * retention);
+				tip.prevY = tip.y - (pvy + relVy * retention);
+				tip.prevZ = tip.z - (pvz + relVz * retention);
+			}
+			return;
+		}
+
+		if (tip.onGround && !pivot.onGround) {
+			pivot.prevX = pivot.x - (pvx + relVx * damp);
+			pivot.prevY = pivot.y - (pvy + relVy * damp);
+			pivot.prevZ = pivot.z - (pvz + relVz * damp);
+		} else {
+			double totalInvMass = pivot.invMass + tip.invMass;
+			if (totalInvMass > 0.0) {
+				double sharePivot = pivot.invMass / totalInvMass;
+				double shareTip = tip.invMass / totalInvMass;
+				pivot.prevX = pivot.x - (pvx + relVx * damp * sharePivot);
+				pivot.prevY = pivot.y - (pvy + relVy * damp * sharePivot);
+				pivot.prevZ = pivot.z - (pvz + relVz * damp * sharePivot);
+				tip.prevX = tip.x - (tvx - relVx * damp * shareTip);
+				tip.prevY = tip.y - (tvy - relVy * damp * shareTip);
+				tip.prevZ = tip.z - (tvz - relVz * damp * shareTip);
+			}
+		}
+	}
+
+	/**
+	 * Allows the torso to rest steadily on the legs in a standing position when both feet
+	 * are planted on horizontal ground, the spine is balanced upright over the feet, and
+	 * upper-body horizontal speed is below the static joint-friction threshold.
+	 */
+	private void solveStandingJointSupport(double[] torsoEy) {
+		RagdollParticle leftFoot = this.particles[LEFT_FOOT];
+		RagdollParticle rightFoot = this.particles[RIGHT_FOOT];
+		if (!leftFoot.onGround || !rightFoot.onGround) {
+			return;
+		}
+		// torsoEy points NECK -> PELVIS (downward: y ≈ -1 when upright)
+		if (torsoEy[1] > -0.92) {
+			return;
+		}
+
+		RagdollParticle neck = this.particles[NECK];
+		RagdollParticle pelvis = this.particles[PELVIS];
+		double footMidX = 0.5 * (leftFoot.x + rightFoot.x);
+		double footMidY = 0.5 * (leftFoot.y + rightFoot.y);
+		double footMidZ = 0.5 * (leftFoot.z + rightFoot.z);
+
+		double comX = 0.5 * (neck.x + pelvis.x);
+		double comZ = 0.5 * (neck.z + pelvis.z);
+		double dxCom = comX - footMidX;
+		double dzCom = comZ - footMidZ;
+		if (dxCom * dxCom + dzCom * dzCom > 0.25 * 0.25) {
+			return;
+		}
+
+		double neckVx = neck.x - neck.prevX;
+		double neckVz = neck.z - neck.prevZ;
+		if (neckVx * neckVx + neckVz * neckVz > 0.010 * 0.010) {
+			return;
+		}
+
+		// Hip/ankle static joint friction: counter compressive leg sag and damp horizontal sway
+		double u = this.pixelUnit;
+		double targetPelvisY = footMidY + 10.2 * u;
+		double liftY = Math.max(0.0, targetPelvisY - pelvis.y) * 0.35;
+		double shiftX = (footMidX - comX) * 0.20;
+		double shiftZ = (footMidZ - comZ) * 0.20;
+
+		int[] upperNodes = {
+			NECK, PELVIS, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP, CHEST_FRONT, HEAD_TOP
+		};
+		for (int idx : upperNodes) {
+			RagdollParticle p = this.particles[idx];
+			double vx = (p.x - p.prevX) * 0.50;
+			double vy = (p.y - p.prevY) * 0.50;
+			double vz = (p.z - p.prevZ) * 0.50;
+			p.x += shiftX;
+			p.y += liftY;
+			p.z += shiftZ;
+			p.prevX = p.x - vx;
+			p.prevY = p.y - vy;
+			p.prevZ = p.z - vz;
+		}
+
+		// Gently right the upper spine over the pelvis so the head/neck balance directly above the feet
+		double rightX = (pelvis.x - neck.x) * 0.15;
+		double rightZ = (pelvis.z - neck.z) * 0.15;
+		neck.x += rightX;
+		neck.z += rightZ;
+		neck.prevX += rightX;
+		neck.prevZ += rightZ;
+
+		RagdollParticle head = this.particles[HEAD_TOP];
+		head.x += rightX;
+		head.z += rightZ;
+		head.prevX += rightX;
+		head.prevZ += rightZ;
+	}
+
+	/**
+	 * Damps rotational velocity of the rigid torso around its center of mass while preserving
+	 * linear center-of-mass velocity (so freefall under gravity is unaffected, while midair
+	 * tumbling and flailing are suppressed for a weightier, more composed fall).
+	 */
+	private void dampTorsoAngularVelocity() {
+		int[] torsoNodes = {
+			NECK, PELVIS, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP, CHEST_FRONT
+		};
+		double totalMass = 0.0;
+		double vComX = 0.0;
+		double vComY = 0.0;
+		double vComZ = 0.0;
+		boolean anyGrounded = false;
+		for (int idx : torsoNodes) {
+			RagdollParticle p = this.particles[idx];
+			double m = p.mass;
+			totalMass += m;
+			vComX += (p.x - p.prevX) * m;
+			vComY += (p.y - p.prevY) * m;
+			vComZ += (p.z - p.prevZ) * m;
+			if (p.onGround) {
+				anyGrounded = true;
+			}
+		}
+		if (totalMass <= 0.0) {
+			return;
+		}
+		vComX /= totalMass;
+		vComY /= totalMass;
+		vComZ /= totalMass;
+
+		double rotRetention = anyGrounded ? 0.92 : 0.955;
+		for (int idx : torsoNodes) {
+			RagdollParticle p = this.particles[idx];
+			double vx = p.x - p.prevX;
+			double vy = p.y - p.prevY;
+			double vz = p.z - p.prevZ;
+			double newVx = vComX + (vx - vComX) * rotRetention;
+			double newVy = vComY + (vy - vComY) * rotRetention;
+			double newVz = vComZ + (vz - vComZ) * rotRetention;
+			p.prevX = p.x - newVx;
+			p.prevY = p.y - newVy;
+			p.prevZ = p.z - newVz;
+		}
+	}
+
+	/**
+	 * Models the 4-pixel-thick flat side face of the Minecraft torso/shoulders/hips so a ragdoll
+	 * landing on its left or right side can naturally come to rest on its side instead of always
+	 * tipping off a zero-thickness knife-edge onto its front or back.
+	 */
+	private void solveSideLyingSupport(double[] torsoEx, double[] torsoEy, double[] torsoEz) {
+		// Spine must be roughly horizontal and lateral shoulder axis roughly vertical (lying on side)
+		if (Math.abs(torsoEy[1]) > 0.42 || Math.abs(torsoEx[1]) < 0.65) {
+			return;
+		}
+		boolean onLeftSide = torsoEx[1] < 0.0;
+		RagdollParticle lowerShoulder = this.particles[onLeftSide ? LEFT_SHOULDER : RIGHT_SHOULDER];
+		RagdollParticle upperShoulder = this.particles[onLeftSide ? RIGHT_SHOULDER : LEFT_SHOULDER];
+		RagdollParticle lowerHip = this.particles[onLeftSide ? LEFT_HIP : RIGHT_HIP];
+		RagdollParticle upperHip = this.particles[onLeftSide ? RIGHT_HIP : LEFT_HIP];
+		RagdollParticle lowerHand = this.particles[onLeftSide ? LEFT_HAND : RIGHT_HAND];
+
+		if (!lowerShoulder.onGround && !lowerHip.onGround && !lowerHand.onGround) {
+			return;
+		}
+
+		double hLen = Math.hypot(torsoEz[0], torsoEz[2]);
+		if (hLen < 1.0e-5) {
+			return;
+		}
+		double hx = torsoEz[0] / hLen;
+		double hz = torsoEz[2] / hLen;
+
+		double rollVx = (upperShoulder.x - upperShoulder.prevX) - (lowerShoulder.x - lowerShoulder.prevX);
+		double rollVz = (upperShoulder.z - upperShoulder.prevZ) - (lowerShoulder.z - lowerShoulder.prevZ);
+		double rollSpeed = Math.abs(rollVx * hx + rollVz * hz);
+		if (rollSpeed > 0.04) {
+			return;
+		}
+
+		// Damp roll velocity around the spine and gently align the upper shoulder/hip vertically
+		// over the lower side to represent the 4u-wide flat side face resting on the floor.
+		double shoulderRollOffset = (upperShoulder.x - lowerShoulder.x) * hx + (upperShoulder.z - lowerShoulder.z) * hz;
+		double hipRollOffset = (upperHip.x - lowerHip.x) * hx + (upperHip.z - lowerHip.z) * hz;
+
+		double sCorrX = -hx * (shoulderRollOffset * 0.35);
+		double sCorrZ = -hz * (shoulderRollOffset * 0.35);
+		upperShoulder.x += sCorrX;
+		upperShoulder.z += sCorrZ;
+		upperShoulder.prevX += sCorrX;
+		upperShoulder.prevZ += sCorrZ;
+
+		double hCorrX = -hx * (hipRollOffset * 0.35);
+		double hCorrZ = -hz * (hipRollOffset * 0.35);
+		upperHip.x += hCorrX;
+		upperHip.z += hCorrZ;
+		upperHip.prevX += hCorrX;
+		upperHip.prevZ += hCorrZ;
+
+		// Damp horizontal roll velocity and downward roll sag on the upper torso nodes
+		int[] upperSideNodes = {
+			onLeftSide ? RIGHT_SHOULDER : LEFT_SHOULDER,
+			onLeftSide ? RIGHT_HIP : LEFT_HIP,
+			CHEST_FRONT
+		};
+		for (int idx : upperSideNodes) {
+			RagdollParticle p = this.particles[idx];
+			double vx = p.x - p.prevX;
+			double vy = p.y - p.prevY;
+			double vz = p.z - p.prevZ;
+			double vRoll = vx * hx + vz * hz;
+			vx -= hx * (vRoll * 0.65);
+			vz -= hz * (vRoll * 0.65);
+			if (vy < 0.0) {
+				vy *= 0.40;
+			}
+			p.prevX = p.x - vx;
+			p.prevY = p.y - vy;
+			p.prevZ = p.z - vz;
+		}
 	}
 
 	/**
@@ -928,6 +1226,34 @@ public final class RagdollSkeleton {
 			midX = 0.45 * midX + 0.55 * anchorMidX;
 			midY = 0.45 * midY + 0.55 * anchorMidY;
 			midZ = 0.45 * midZ + 0.55 * anchorMidZ;
+		} else {
+			// Propagate upward compressive support from any grounded limb tip (head, hands, feet)
+			// into the rigid torso so falling onto a head or arm stops the body and lets it tip to the side
+			// instead of crushing the limb into the floor.
+			double maxSupportLift = 0.0;
+			double baseNeckY = midY - 6.0 * u * eY[1];
+			if (this.particles[HEAD_TOP].onGround && neck.y > this.particles[HEAD_TOP].y) {
+				maxSupportLift = Math.max(maxSupportLift, neck.y - baseNeckY);
+			}
+			if (this.particles[LEFT_HAND].onGround && leftShoulder.y > this.particles[LEFT_HAND].y) {
+				double baseLeftShoulderY = baseNeckY + 5.0 * u * eX[1] + 2.0 * u * eY[1];
+				maxSupportLift = Math.max(maxSupportLift, leftShoulder.y - baseLeftShoulderY);
+			}
+			if (this.particles[RIGHT_HAND].onGround && rightShoulder.y > this.particles[RIGHT_HAND].y) {
+				double baseRightShoulderY = baseNeckY - 5.0 * u * eX[1] + 2.0 * u * eY[1];
+				maxSupportLift = Math.max(maxSupportLift, rightShoulder.y - baseRightShoulderY);
+			}
+			if (this.particles[LEFT_FOOT].onGround && leftHip.y > this.particles[LEFT_FOOT].y) {
+				double baseLeftHipY = baseNeckY + 1.9 * u * eX[1] + 12.0 * u * eY[1];
+				maxSupportLift = Math.max(maxSupportLift, leftHip.y - baseLeftHipY);
+			}
+			if (this.particles[RIGHT_FOOT].onGround && rightHip.y > this.particles[RIGHT_FOOT].y) {
+				double baseRightHipY = baseNeckY - 1.9 * u * eX[1] + 12.0 * u * eY[1];
+				maxSupportLift = Math.max(maxSupportLift, rightHip.y - baseRightHipY);
+			}
+			if (maxSupportLift > 0.0) {
+				midY += maxSupportLift * 0.85;
+			}
 		}
 
 		// 5. Shape-match all 7 torso nodes to exact rigid coordinates in (eX, eY, eZ)
@@ -1057,6 +1383,7 @@ public final class RagdollSkeleton {
 				hx *= scale;
 				hz *= scale;
 			}
+			double origHeadY = head.y;
 			applyTorsoLocalPosition(neck, head, hx, hy, hz, eX, eY, eZ);
 			double len = Math.sqrt(hx * hx + hy * hy + hz * hz);
 			if (len > 1.0e-8) {
@@ -1067,6 +1394,9 @@ public final class RagdollSkeleton {
 				double newX = neck.x + hx * eX[0] + hy * eY[0] + hz * eZ[0];
 				double newY = neck.y + hx * eX[1] + hy * eY[1] + hz * eZ[1];
 				double newZ = neck.z + hx * eX[2] + hy * eY[2] + hz * eZ[2];
+				if (head.onGround && newY < origHeadY) {
+					newY = origHeadY;
+				}
 				head.prevX += newX - head.x;
 				head.prevY += newY - head.y;
 				head.prevZ += newZ - head.z;
@@ -1562,10 +1892,12 @@ public final class RagdollSkeleton {
 						if (vn < -0.04) {
 							float intensity = (float) Math.min(3.0, (-vn) * 18.0);
 							world.spawnGroundDust(p.x, p.y - r, p.z, vx, vy, vz, intensity);
+							this.dustCooldown = 4;
 						} else {
 							double speedVtSq = vtX * vtX + vtZ * vtZ;
-							if (speedVtSq > 0.02 * 0.02 && Math.random() < 0.25) {
+							if (speedVtSq > 0.03 * 0.03 && Math.random() < 0.08) {
 								world.spawnGroundDust(p.x, p.y - r, p.z, vtX, 0.0, vtZ, 0.5f);
+								this.dustCooldown = 4;
 							}
 						}
 					}
@@ -1577,26 +1909,40 @@ public final class RagdollSkeleton {
 				}
 
 				if (ny > 0.5) {
-					double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.85);
 					double vtSpeedSq = vtX * vtX + vtY * vtY + vtZ * vtZ;
-					// Static friction threshold (stiction) on horizontal supporting surfaces
-					double staticThreshold = 0.012 * groundFriction;
+					// PBD positional grip + static friction threshold (stiction) on horizontal supporting surfaces
+					double staticThreshold = 0.025 * groundFriction;
+					boolean allowPositionalGrip = !(isGrabbed() && particleIndex == this.grabbedParticleIndex);
 					if (vtSpeedSq < staticThreshold * staticThreshold) {
+						if (allowPositionalGrip) {
+							double grip = Math.min(0.75, groundFriction * 0.75);
+							p.x -= vtX * grip;
+							p.y -= vtY * grip;
+							p.z -= vtZ * grip;
+						}
 						vtX = 0.0;
 						vtY = 0.0;
 						vtZ = 0.0;
 					} else {
+						if (allowPositionalGrip) {
+							double kineticGrip = Math.min(0.45, groundFriction * 0.45);
+							p.x -= vtX * kineticGrip;
+							p.y -= vtY * kineticGrip;
+							p.z -= vtZ * kineticGrip;
+						}
+						double slipScale = Math.max(0.0, 1.0 - groundFriction * 0.92);
 						vtX *= slipScale;
 						vtY *= slipScale;
 						vtZ *= slipScale;
 					}
 				} else {
-					// Vertical walls / steep side faces: light sliding friction and zero vertical stiction
-					// so limbs leaning against walls slide down under gravity instead of sticking
-					double wallSlipScale = Math.max(0.5, 1.0 - groundFriction * 0.25);
-					vtX *= wallSlipScale;
-					vtY *= wallSlipScale;
-					vtZ *= wallSlipScale;
+					// Vertical walls / steep side faces: strong lateral grip so limbs don't skate sideways,
+					// with moderate vertical friction so unsupported limbs still slide down under gravity
+					double wallHorizSlip = Math.max(0.15, 1.0 - groundFriction * 0.80);
+					double wallVertSlip = Math.max(0.45, 1.0 - groundFriction * 0.45);
+					vtX *= wallHorizSlip;
+					vtY *= wallVertSlip;
+					vtZ *= wallHorizSlip;
 				}
 
 				double newVn = vn < -0.015 ? -vn * bounciness : 0.0;

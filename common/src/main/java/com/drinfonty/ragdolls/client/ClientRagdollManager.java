@@ -367,6 +367,9 @@ public final class ClientRagdollManager {
 	}
 
 	private static double[] computeDeathImpulse(LivingEntity entity, DamageSource damageSource, float configMultiplier) {
+		if (configMultiplier <= 1.0e-4f) {
+			return new double[]{0.0, 0.0, 0.0};
+		}
 		boolean isExplosion = damageSource != null && damageSource.is(DamageTypeTags.IS_EXPLOSION);
 		LivingEntity attacker = resolveAttacker(entity, damageSource);
 
