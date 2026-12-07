@@ -19,6 +19,7 @@ public class EntityRenderDispatcherMixin {
 		double camX,
 		double camY,
 		double camZ,
+		float partialTick,
 		CallbackInfoReturnable<Boolean> cir
 	) {
 		if (entity instanceof LivingEntity living && (living.isDeadOrDying() || living.deathTime > 0)) {

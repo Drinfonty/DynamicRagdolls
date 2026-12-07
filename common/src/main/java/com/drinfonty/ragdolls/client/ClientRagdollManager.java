@@ -28,6 +28,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.MaceItem;
 import net.minecraft.world.item.ProjectileWeaponItem;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -138,7 +139,7 @@ public final class ClientRagdollManager {
 					this.grabbedParticleIndex = bestHit.particleIndex();
 					this.grabDistance = Mth.clamp(bestHit.distance(), 1.1, 3.5);
 					updateGrabTargetForPlayer(mc.player, mc.level, bestInstance, System.currentTimeMillis());
-					mc.player.swing(InteractionHand.MAIN_HAND);
+					mc.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
 				}
 			}
 		}
