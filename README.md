@@ -25,6 +25,7 @@ The project maintains different branches to target different major Minecraft and
 
 | Branch Name | Built Against | Supported Minecraft | NeoForge | Java |
 | :--- | :--- | :--- | :--- | :--- |
+| **`mc-26.3`** | **`26.3`** | `26.3` | `26.3.0.119` | 25 |
 | **`mc-26.2`** | **`26.2`** | `26.2` | `26.2.0.81` | 25 |
 
 "Supported Minecraft" is the range declared in `minecraft_dependency`, and is what
@@ -35,9 +36,10 @@ launched during verification.
 
 | Branch Name | Loom | Loom Plugin | Fabric Production Namespace | Verify Fabric With |
 | :--- | :--- | :--- | :--- | :--- |
+| **`mc-26.3`** | 1.17 | `fabric-loom` | Mojang (`official`) — no remap step | `:fabric:runClient -PtestJar` |
 | **`mc-26.2`** | 1.17 | `fabric-loom` | Mojang (`official`) — no remap step | `:fabric:runClient -PtestJar` |
 
-Fabric does not publish intermediary mappings for Minecraft 26.x, so on `mc-26.2`
+Fabric does not publish intermediary mappings for Minecraft 26.x, so on `mc-26.3` and `mc-26.2`
 the `jar` output *is* the publishable artifact and the dev client runs in the
 same namespace as production.
 
@@ -107,6 +109,7 @@ By default, running the standard client tasks loads Minecraft using loose class 
 | Branch | Role |
 | :--- | :--- |
 | **`main`** | Version-agnostic content only. Never built or published directly. |
+| **`mc-26.3`** | Minecraft 26.3 (primary development branch) |
 | **`mc-26.2`** | Minecraft 26.2 |
 
 `main` is an ancestor of all version branches, so its changes reach them by

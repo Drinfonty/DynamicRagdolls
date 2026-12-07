@@ -3,10 +3,11 @@
 Ragdolls is a client-only Minecraft mod (supporting both **Fabric** and **NeoForge**) that replaces the static sideways death animation of players (and optionally humanoid mobs) with a full 6-limb articulated physics ragdoll simulation.
 
 ## 1. Environment & Support
-*   **Modern Branch (`mc-26.2`)**:
-    *   **Minecraft Version**: 26.2 (Java 25)
-    *   **Modding Toolchain**: Fabric Loader (>=0.19.3), Fabric Loom (1.17-SNAPSHOT), NeoForge (26.2.0.81), NeoForge ModDev (2.0.143)
-*   **Additional Version Branches (Planned / Supported Layout)**:
+*   **Modern Branch (`mc-26.3`)**:
+    *   **Minecraft Version**: 26.3 (Java 25)
+    *   **Modding Toolchain**: Fabric Loader (>=0.19.5), Fabric Loom (1.17-SNAPSHOT), NeoForge (26.3.0.119), NeoForge ModDev (2.0.149)
+*   **Additional Version Branches (Active / Planned Layout)**:
+    *   `mc-26.2`: Minecraft 26.2 (Java 25)
     *   `mc-26.1`: Minecraft 26.1.2 (Java 25)
     *   `mc-1.21.11`: Minecraft 1.21.11 (Java 21)
     *   `mc-1.21.10`: Minecraft 1.21.9 - 1.21.10 (Java 21)
