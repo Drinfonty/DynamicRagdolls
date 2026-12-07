@@ -532,17 +532,18 @@ public final class RagdollSkeleton {
 
 			if (!isGrabbed()) {
 				dampTorsoAngularVelocity();
-				if (this.toppleDelayTicks == 0 || this.toppleDelayTicks > 6) {
+				if (this.toppleDelayTicks == 0 || this.toppleDelayTicks > 8) {
 					solveStandingJointSupport(torsoEy);
 				}
-				solveSideLyingSupport(torsoEx, torsoEy, torsoEz);
+				solveSideLyingSupport(torsoEx, torsoEy, torsoEz, subGravity);
 			}
 		}
 
 		if (this.toppleDelayTicks > 0 && !isGrabbed()) {
 			this.toppleDelayTicks--;
-			if (this.toppleDelayTicks == 0) {
-				// Legs give way: apply gentle upper-body topple so the ragdoll falls over smoothly
+			if (this.toppleDelayTicks <= 8) {
+				// Smooth, gradual loss of balance over 8 ticks (~0.4s) with zero sudden jolt
+				double stepScale = 0.16;
 				for (int i = 0; i < PARTICLE_COUNT; i++) {
 					double heightFactor = switch (i) {
 						case HEAD_TOP -> 1.45;
@@ -554,18 +555,10 @@ public final class RagdollSkeleton {
 					double toppleWeight = Math.max(0.0, heightFactor - 0.55);
 					if (toppleWeight > 0.0) {
 						RagdollParticle p = this.particles[i];
-						p.prevX -= (this.toppleDirX * toppleWeight) / SUBSTEPS;
-						p.prevZ -= (this.toppleDirZ * toppleWeight) / SUBSTEPS;
+						p.prevX -= (this.toppleDirX * toppleWeight * stepScale) / SUBSTEPS;
+						p.prevZ -= (this.toppleDirZ * toppleWeight * stepScale) / SUBSTEPS;
 					}
 				}
-			} else if (this.toppleDelayTicks <= 6) {
-				// Progressive slight sway/lean right before losing balance
-				double leanX = (this.toppleDirX * 0.14) / SUBSTEPS;
-				double leanZ = (this.toppleDirZ * 0.14) / SUBSTEPS;
-				this.particles[HEAD_TOP].prevX -= leanX;
-				this.particles[HEAD_TOP].prevZ -= leanZ;
-				this.particles[NECK].prevX -= leanX * 0.75;
-				this.particles[NECK].prevZ -= leanZ * 0.75;
 			}
 		}
 
@@ -1069,9 +1062,10 @@ public final class RagdollSkeleton {
 	 * landing on its left or right side can naturally come to rest on its side instead of always
 	 * tipping off a zero-thickness knife-edge onto its front or back.
 	 */
-	private void solveSideLyingSupport(double[] torsoEx, double[] torsoEy, double[] torsoEz) {
-		// Spine must be roughly horizontal and lateral shoulder axis roughly vertical (lying on side)
-		if (Math.abs(torsoEy[1]) > 0.42 || Math.abs(torsoEx[1]) < 0.65) {
+	private void solveSideLyingSupport(double[] torsoEx, double[] torsoEy, double[] torsoEz, double subGravity) {
+		// Only engage when the spine is resting flat on the ground (allowing natural ~15-20 deg shoulder-to-hip slope)
+		// and the torso is already within ~30 deg of its 4u side face (never while standing, falling, or rolling onto front/back)
+		if (Math.abs(torsoEy[1]) > 0.36 || Math.abs(torsoEx[1]) < 0.86) {
 			return;
 		}
 		boolean onLeftSide = torsoEx[1] < 0.0;
@@ -1095,30 +1089,26 @@ public final class RagdollSkeleton {
 		double rollVx = (upperShoulder.x - upperShoulder.prevX) - (lowerShoulder.x - lowerShoulder.prevX);
 		double rollVz = (upperShoulder.z - upperShoulder.prevZ) - (lowerShoulder.z - lowerShoulder.prevZ);
 		double rollSpeed = Math.abs(rollVx * hx + rollVz * hz);
-		if (rollSpeed > 0.04) {
+		if (rollSpeed > 0.03) {
 			return;
 		}
 
-		// Damp roll velocity around the spine and gently align the upper shoulder/hip vertically
-		// over the lower side to represent the 4u-wide flat side face resting on the floor.
 		double shoulderRollOffset = (upperShoulder.x - lowerShoulder.x) * hx + (upperShoulder.z - lowerShoulder.z) * hz;
 		double hipRollOffset = (upperHip.x - lowerHip.x) * hx + (upperHip.z - lowerHip.z) * hz;
+		double maxStep = 0.025;
+		double sStep = Math.max(-maxStep, Math.min(maxStep, -shoulderRollOffset * 0.28));
+		double hStep = Math.max(-maxStep, Math.min(maxStep, -hipRollOffset * 0.28));
 
-		double sCorrX = -hx * (shoulderRollOffset * 0.35);
-		double sCorrZ = -hz * (shoulderRollOffset * 0.35);
-		upperShoulder.x += sCorrX;
-		upperShoulder.z += sCorrZ;
-		upperShoulder.prevX += sCorrX;
-		upperShoulder.prevZ += sCorrZ;
+		upperShoulder.x += hx * sStep;
+		upperShoulder.z += hz * sStep;
+		upperShoulder.prevX += hx * sStep;
+		upperShoulder.prevZ += hz * sStep;
 
-		double hCorrX = -hx * (hipRollOffset * 0.35);
-		double hCorrZ = -hz * (hipRollOffset * 0.35);
-		upperHip.x += hCorrX;
-		upperHip.z += hCorrZ;
-		upperHip.prevX += hCorrX;
-		upperHip.prevZ += hCorrZ;
+		upperHip.x += hx * hStep;
+		upperHip.z += hz * hStep;
+		upperHip.prevX += hx * hStep;
+		upperHip.prevZ += hz * hStep;
 
-		// Damp horizontal roll velocity and downward roll sag on the upper torso nodes
 		int[] upperSideNodes = {
 			onLeftSide ? RIGHT_SHOULDER : LEFT_SHOULDER,
 			onLeftSide ? RIGHT_HIP : LEFT_HIP,

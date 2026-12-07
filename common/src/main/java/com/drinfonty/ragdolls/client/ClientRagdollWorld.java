@@ -6,7 +6,7 @@ import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
@@ -14,7 +14,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
@@ -176,26 +175,18 @@ public final class ClientRagdollWorld implements RagdollWorld {
 			return;
 		}
 
-		SoundType soundType = state.getSoundType();
-		SoundEvent soundEvent;
-		float volume;
-		float pitch;
-
-		if (impactSpeed >= 0.12) {
-			soundEvent = soundType.getFallSound();
-			volume = Math.min(1.0f, (float) (impactSpeed * 3.5f)) * soundType.getVolume() * 0.65f;
-			pitch = soundType.getPitch() * (0.85f + (float) Math.random() * 0.2f);
-		} else {
-			soundEvent = soundType.getStepSound();
-			volume = Math.min(0.7f, (float) (impactSpeed * 4.0f)) * soundType.getVolume() * 0.5f;
-			pitch = soundType.getPitch() * (0.95f + (float) Math.random() * 0.15f);
-		}
+		float volume = impactSpeed >= 0.12
+			? Math.min(1.0f, (float) (impactSpeed * 3.5f)) * 0.75f
+			: Math.min(0.65f, (float) (impactSpeed * 4.0f)) * 0.55f;
+		float pitch = impactSpeed >= 0.12
+			? 0.85f + (float) Math.random() * 0.2f
+			: 0.95f + (float) Math.random() * 0.15f;
 
 		this.level.playLocalSound(
 			x, y, z,
-			soundEvent,
-			SoundSource.BLOCKS,
-			Math.max(0.1f, volume),
+			SoundEvents.IRON_GOLEM_STEP,
+			SoundSource.NEUTRAL,
+			Math.max(0.15f, volume),
 			pitch,
 			false
 		);
