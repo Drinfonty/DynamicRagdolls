@@ -535,7 +535,6 @@ public final class RagdollSkeleton {
 				if (this.toppleDelayTicks == 0 || this.toppleDelayTicks > 8) {
 					solveStandingJointSupport(torsoEy);
 				}
-				solveSideLyingSupport(torsoEx, torsoEy, torsoEz, subGravity);
 			}
 		}
 
@@ -1054,80 +1053,6 @@ public final class RagdollSkeleton {
 			p.prevX = p.x - newVx;
 			p.prevY = p.y - newVy;
 			p.prevZ = p.z - newVz;
-		}
-	}
-
-	/**
-	 * Models the 4-pixel-thick flat side face of the Minecraft torso/shoulders/hips so a ragdoll
-	 * landing on its left or right side can naturally come to rest on its side instead of always
-	 * tipping off a zero-thickness knife-edge onto its front or back.
-	 */
-	private void solveSideLyingSupport(double[] torsoEx, double[] torsoEy, double[] torsoEz, double subGravity) {
-		// Only engage when the spine is resting flat on the ground (allowing natural ~15-20 deg shoulder-to-hip slope)
-		// and the torso is already within ~30 deg of its 4u side face (never while standing, falling, or rolling onto front/back)
-		if (Math.abs(torsoEy[1]) > 0.36 || Math.abs(torsoEx[1]) < 0.86) {
-			return;
-		}
-		boolean onLeftSide = torsoEx[1] < 0.0;
-		RagdollParticle lowerShoulder = this.particles[onLeftSide ? LEFT_SHOULDER : RIGHT_SHOULDER];
-		RagdollParticle upperShoulder = this.particles[onLeftSide ? RIGHT_SHOULDER : LEFT_SHOULDER];
-		RagdollParticle lowerHip = this.particles[onLeftSide ? LEFT_HIP : RIGHT_HIP];
-		RagdollParticle upperHip = this.particles[onLeftSide ? RIGHT_HIP : LEFT_HIP];
-		RagdollParticle lowerHand = this.particles[onLeftSide ? LEFT_HAND : RIGHT_HAND];
-
-		if (!lowerShoulder.onGround && !lowerHip.onGround && !lowerHand.onGround) {
-			return;
-		}
-
-		double hLen = Math.hypot(torsoEz[0], torsoEz[2]);
-		if (hLen < 1.0e-5) {
-			return;
-		}
-		double hx = torsoEz[0] / hLen;
-		double hz = torsoEz[2] / hLen;
-
-		double rollVx = (upperShoulder.x - upperShoulder.prevX) - (lowerShoulder.x - lowerShoulder.prevX);
-		double rollVz = (upperShoulder.z - upperShoulder.prevZ) - (lowerShoulder.z - lowerShoulder.prevZ);
-		double rollSpeed = Math.abs(rollVx * hx + rollVz * hz);
-		if (rollSpeed > 0.03) {
-			return;
-		}
-
-		double shoulderRollOffset = (upperShoulder.x - lowerShoulder.x) * hx + (upperShoulder.z - lowerShoulder.z) * hz;
-		double hipRollOffset = (upperHip.x - lowerHip.x) * hx + (upperHip.z - lowerHip.z) * hz;
-		double maxStep = 0.025;
-		double sStep = Math.max(-maxStep, Math.min(maxStep, -shoulderRollOffset * 0.28));
-		double hStep = Math.max(-maxStep, Math.min(maxStep, -hipRollOffset * 0.28));
-
-		upperShoulder.x += hx * sStep;
-		upperShoulder.z += hz * sStep;
-		upperShoulder.prevX += hx * sStep;
-		upperShoulder.prevZ += hz * sStep;
-
-		upperHip.x += hx * hStep;
-		upperHip.z += hz * hStep;
-		upperHip.prevX += hx * hStep;
-		upperHip.prevZ += hz * hStep;
-
-		int[] upperSideNodes = {
-			onLeftSide ? RIGHT_SHOULDER : LEFT_SHOULDER,
-			onLeftSide ? RIGHT_HIP : LEFT_HIP,
-			CHEST_FRONT
-		};
-		for (int idx : upperSideNodes) {
-			RagdollParticle p = this.particles[idx];
-			double vx = p.x - p.prevX;
-			double vy = p.y - p.prevY;
-			double vz = p.z - p.prevZ;
-			double vRoll = vx * hx + vz * hz;
-			vx -= hx * (vRoll * 0.65);
-			vz -= hz * (vRoll * 0.65);
-			if (vy < 0.0) {
-				vy *= 0.40;
-			}
-			p.prevX = p.x - vx;
-			p.prevY = p.y - vy;
-			p.prevZ = p.z - vz;
 		}
 	}
 

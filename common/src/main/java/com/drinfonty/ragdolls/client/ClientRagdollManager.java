@@ -142,12 +142,6 @@ public final class ClientRagdollManager {
 				}
 			}
 		}
-
-		if (isGrabbing() && mc.options != null && mc.options.keyUse.same(RagdollKeybinds.GRAB_RAGDOLL)) {
-			while (mc.options.keyUse.consumeClick()) {
-				// Prevent right-click item use while actively grabbing a ragdoll
-			}
-		}
 	}
 
 	private void updateGrabTargetForPlayer(Player player, ClientLevel level, RagdollInstance instance, long nowMs) {
